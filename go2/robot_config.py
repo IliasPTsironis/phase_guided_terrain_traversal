@@ -236,11 +236,21 @@ def level_config() -> config_dict.ConfigDict:
     """PGTT + horizontal back: per-leg stance targets and a level-body reward."""
     cfg = default_config()
     cfg.level_body = True
-    cfg.reward_config.scales.level = 1.0
+    cfg.reward_config.scales.level = 0.5
     cfg.reward_config.scales.ang_vel_xy = -0.1
     cfg.reward_config.level_sigma = 0.05        # ~6 deg tilt -> reward 0.37
-    cfg.reward_config.max_stance_offset = 0.10  # m, limit of leg-length difference
+    cfg.reward_config.max_stance_offset = 0.12  # m, limit of leg-length difference
     cfg.reward_config.max_swing_z = -0.10       # m, highest allowed swing target
+    # Back tilt: "level" pulls towards 0 deg, "tilt_limit" punishes hard
+    # above 6 deg so the back stays under the 10 deg tolerance.
+    cfg.reward_config.scales.tilt_limit = -50.0
+    cfg.reward_config.tilt_limit_deg = 6.0
+    # The level reward only counts while the command is tracked, so the
+    # robot cannot "win" by standing still in front of a step.
+    cfg.reward_config.level_track_sigma = 0.1
+    # Slower walking: below the Crazyflie's 1 m/s xyVelMax.
+    cfg.command_config.u_max = [0.4, 0.25, 0.6]
+    cfg.command_config.u_min = [-0.4, -0.25, -0.6]
     return cfg
 
 

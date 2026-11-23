@@ -118,6 +118,8 @@ def progress_training(num_steps, metrics,env_cfg):
   print("ang vel",ang_tracking_per)
   if "eval/episode_tilt_deg" in metrics:
     print("mean tilt (deg)",metrics["eval/episode_tilt_deg"]/average_steps)
+  if "eval/episode_over_10deg" in metrics:
+    print("time above 10 deg (%)",100*metrics["eval/episode_over_10deg"]/average_steps)
 
   # termination critiria
   if len(y_data)>=2:
@@ -160,7 +162,9 @@ def run_training(args,progress_fn):
   elif args.method=="ablation_contact":
     env_cfg=robot_cfg.ablation_contact_only_config()
 
-  if args.eval_flag:
+  if args.method=="level":
+      pass  # slow command range from level_config()
+  elif args.eval_flag:
       env_cfg.command_config.u_max=[0.7,0.7,0.7]
       env_cfg.command_config.u_min=[-0.7,-0.7,-0.7]
       env_cfg.pert_config.enable=False

@@ -149,6 +149,7 @@ class Joystick_Base(robot_base.RobotEnv):
       metrics[f"reward/{k}"] = jp.zeros(())
     metrics["swing_peak"] = jp.zeros(())
     metrics["tilt_deg"] = jp.zeros(())
+    metrics["over_10deg"] = jp.zeros(())
 
     obs = self._get_obs(data, info)
     reward, done = jp.zeros(2)
@@ -237,6 +238,7 @@ class Joystick_Base(robot_base.RobotEnv):
       state.metrics[f"reward/{k}"] = v
     state.metrics["swing_peak"] = jp.mean(state.info["swing_peak"])
     state.metrics["tilt_deg"] = self._tilt_deg(data)
+    state.metrics["over_10deg"] = (self._tilt_deg(data) > 10.0).astype(jp.float32)
 
     done = done.astype(reward.dtype)
     state = state.replace(data=data, obs=obs, reward=reward, done=done)
@@ -389,7 +391,9 @@ class Joystick_Base(robot_base.RobotEnv):
         "feet_phase":self._reward_feet_phase(
             data, info["phase"],self._swing_target(info),self._stance_target(info)
         ),
-        "level":self._reward_level(self.get_upvector(data)),
+        "level":self._reward_level(self.get_upvector(data))
+            * self._level_track_gate(info["command"], self.get_local_linvel(data)),
+        "tilt_limit":self._cost_tilt_limit(data),
         "body_height":self._reward_body_height(
             data,info
         ),
@@ -446,6 +450,18 @@ class Joystick_Base(robot_base.RobotEnv):
     # 1 when the back is horizontal, decays with sin^2(tilt).
     tilt_sq = jp.sum(jp.square(torso_zaxis[:2]))
     return jp.exp(-tilt_sq / self._config.reward_config.get("level_sigma", 0.01))
+
+  def _level_track_gate(self, command: jax.Array, local_vel: jax.Array) -> jax.Array:
+    # 1 when the xy command is tracked, -> 0 when the robot ignores it.
+    sigma = self._config.reward_config.get("level_track_sigma", 0.1)
+    err = jp.sum(jp.square(command[:2] - local_vel[:2]))
+    return jp.exp(-err / sigma)
+
+  def _cost_tilt_limit(self, data: mjx.Data) -> jax.Array:
+    # 0 below tilt_limit_deg, grows fast above it (rad^2).
+    lim = jp.deg2rad(self._config.reward_config.get("tilt_limit_deg", 6.0))
+    tilt = jp.deg2rad(self._tilt_deg(data))
+    return jp.square(jp.maximum(0.0, tilt - lim))
 
   def _tilt_deg(self, data: mjx.Data) -> jax.Array:
     up_z = jp.clip(self.get_upvector(data)[-1], -1.0, 1.0)

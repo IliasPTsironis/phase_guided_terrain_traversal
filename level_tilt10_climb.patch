@@ -1,0 +1,310 @@
+diff --git a/deploy/record_go2.py b/deploy/record_go2.py
+new file mode 100644
+index 0000000..4c86cca
+--- /dev/null
++++ b/deploy/record_go2.py
+@@ -0,0 +1,186 @@
++"""Headless evaluation + trajectory recording of a GO2 policy on the test stairs.
++
++No viewer and no PyTorch: the policy MLP runs in numpy. The robot gets random
++velocity commands (like it will during the drone experiment) and we log
++  - back tilt statistics (is it below 10 deg?), falls,
++  - the full base trajectory and joint angles at 50 Hz -> .npz,
++which the drone simulator (drone_sim_v3, --go2 replay) plays back, and which is
++used to train / test the motion predictor.
++
++Example:
++  python deploy/record_go2.py --level level13 --method level --minutes 5 \
++      --out ~/thesis/go2_traj/level13_run0.npz
++"""
++import argparse
++import os
++import pickle
++import sys
++from functools import partial
++
++import mujoco
++import numpy as np
++
++sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
++sys.path.append(os.path.abspath(os.path.dirname(__file__)))
++import robots  # noqa: E402
++import robots.base as robot_base  # noqa: E402
++from cpu_heightmap.heightmap import create_sensor_matrix as _csm  # noqa: E402
++from cpu_heightmap.heightmap import raycast_sensor  # noqa: E402
++
++PHASES = np.array([0.0, np.pi, np.pi, 0.0])
++
++
++class NumpyPolicy:
++    """Same network as deploy/policy_net.py (SiLU MLP, tanh on the mean)."""
++
++    def __init__(self, path):
++        with open(path, "rb") as f:
++            params = pickle.load(f)
++        norm = params[0]
++        self.mean = np.asarray(norm.mean["state"], dtype=np.float64)
++        self.std = np.asarray(norm.std["state"], dtype=np.float64)
++        pdict = params[1]["params"] if len(params) == 3 else params[1].policy["params"]
++        self.W = [np.asarray(pdict[k]["kernel"], dtype=np.float64) for k in pdict]
++        self.b = [np.asarray(pdict[k]["bias"], dtype=np.float64) for k in pdict]
++
++    def __call__(self, obs):
++        x = (obs - self.mean) / self.std
++        for W, b in zip(self.W[:-1], self.b[:-1]):
++            x = x @ W + b
++            x = x / (1.0 + np.exp(-x))  # SiLU
++        x = x @ self.W[-1] + self.b[-1]
++        return np.tanh(x[: x.shape[-1] // 2])
++
++
++class RandomCommands:
++    """Random (vx, vy, wz) held for 1.5-4 s, 20 % stops, pulled back to the arena."""
++
++    def __init__(self, rng, vmax=(0.4, 0.25, 0.6), arena=3.5):
++        self.rng, self.vmax, self.arena = rng, np.array(vmax), arena
++        self.cmd, self.t_next = np.zeros(3), 0.0
++
++    def __call__(self, t, pos, yaw):
++        if t >= self.t_next:
++            self.t_next = t + self.rng.uniform(1.5, 4.0)
++            if self.rng.random() < 0.2:
++                self.cmd = np.zeros(3)
++            else:
++                self.cmd = self.rng.uniform(-1, 1, 3) * self.vmax
++                self.cmd[0] = abs(self.cmd[0]) if self.rng.random() < 0.7 else self.cmd[0]
++        cmd = self.cmd.copy()
++        r = np.linalg.norm(pos[:2])
++        if r > self.arena:  # steer back towards the centre
++            to_c = -pos[:2] / r
++            heading = np.array([np.cos(yaw), np.sin(yaw)])
++            cross = heading[0] * to_c[1] - heading[1] * to_c[0]
++            cmd = np.array([0.3, 0.0, np.clip(2.0 * cross, -0.6, 0.6)])
++            if heading @ to_c < 0:
++                cmd[0] = 0.1
++        return cmd
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--robot", default="go2")
++    ap.add_argument("--method", default="level")
++    ap.add_argument("--level", default="level13")
++    ap.add_argument("--run", type=int, default=0)
++    ap.add_argument("--policy", default=None, help="explicit policy file (overrides method/level/run)")
++    ap.add_argument("--minutes", type=float, default=3.0)
++    ap.add_argument("--seed", type=int, default=0)
++    ap.add_argument("--flat", action="store_true", help="flat floor instead of the 13 cm test stairs")
++    ap.add_argument("--vmax", type=float, nargs=3, default=[0.4, 0.25, 0.6])
++    ap.add_argument("--gait_freq", type=float, default=2.0)
++    ap.add_argument("--scenario", default="random", choices=["random", "stairs_up"],
++                    help="random commands, or walk straight (+x) up the 4 test steps of 13 cm")
++    ap.add_argument("--out", default=None)
++    args = ap.parse_args()
++
++    cfg_mod = robots.get_robot_config(args.robot)
++    cfg = cfg_mod.default_config()
++    csm = partial(_csm, dist_x=cfg_mod.dist_x, dist_y=cfg_mod.dist_y,
++                  num_heightscans=cfg_mod.num_heightscans, num_widthscans=cfg_mod.num_widthscans)
++    xml = cfg_mod.FEET_ONLY_FLAT_TERRAIN_XML if args.flat else cfg_mod.TEST_STAIRS_XML
++    model = mujoco.MjModel.from_xml_path(xml.as_posix(), assets=robot_base.get_assets(cfg_mod))
++    model.dof_damping[6:] = cfg.Kd
++    model.actuator_gainprm[:, 0] = cfg.Kp
++    model.actuator_biasprm[:, 1] = -cfg.Kp
++    model.opt.timestep = cfg.sim_dt
++    data = mujoco.MjData(model)
++    data.qpos[:] = model.keyframe("home").qpos
++    q_def = model.keyframe("home").qpos[7:].copy()
++    mujoco.mj_forward(model, data)
++    hs = csm(model, data, data.qpos[:3], 0.0)
++    data.qpos[2] += np.max(hs[..., 2])
++    mujoco.mj_forward(model, data)
++
++    path = args.policy or f"policies/policy_{args.robot}_{args.method}_{args.level}_run{args.run}"
++    pi = NumpyPolicy(path)
++    rng = np.random.default_rng(args.seed)
++    cmds = RandomCommands(rng, vmax=args.vmax)
++    n_sub = int(round(cfg.ctrl_dt / cfg.sim_dt))
++    imu = model.site("imu").id
++    phase = PHASES.copy()
++    last_a = np.zeros(12)
++
++    log = {k: [] for k in ["t", "qpos", "qvel", "cmd", "tilt", "ground"]}
++    falls, t_end = 0, args.minutes * 60.0
++    n_steps = int(t_end / cfg.ctrl_dt)
++    for k in range(n_steps):
++        R = data.site_xmat[imu].reshape(3, 3)
++        yaw = np.arctan2(R[1, 0], R[0, 0])
++        if args.scenario == "stairs_up":
++            cmd = np.array([args.vmax[0], 0.0, np.clip(-1.5 * yaw - 1.0 * data.qpos[1], -0.6, 0.6)])
++        else:
++            cmd = cmds(data.time, data.qpos[:3], yaw)
++        phase = np.fmod(phase + 2 * np.pi * args.gait_freq * cfg.ctrl_dt, 2 * np.pi)
++        hs = csm(model, data, data.qpos[:3], yaw)
++        z = hs[..., 2].ravel()
++        obs = np.hstack([data.sensor("gyro").data, R.T @ np.array([0, 0, -1.0]),
++                         data.qpos[7:] - q_def, data.qvel[6:], np.cos(phase), np.sin(phase),
++                         z - z.min(), args.gait_freq, last_a, cmd])
++        last_a = pi(obs)
++        data.ctrl[:] = q_def + cfg.action_scale * last_a
++        for _ in range(n_sub):
++            mujoco.mj_step(model, data)
++        tilt = np.degrees(np.arccos(np.clip(data.site_xmat[imu][8], -1, 1)))
++        log["t"].append(data.time)
++        log["qpos"].append(data.qpos.copy())
++        log["qvel"].append(data.qvel[:6].copy())
++        log["cmd"].append(cmd)
++        log["tilt"].append(tilt)
++        ground = raycast_sensor(model, data, np.array([data.qpos[0], data.qpos[1], data.qpos[2] + 0.6]))[2]
++        log["ground"].append(ground)
++        if tilt > 60 or data.qpos[2] - ground < 0.10:  # fell: reset in place
++            falls += 1
++            data.qpos[:] = model.keyframe("home").qpos
++            data.qpos[:2] = log["qpos"][-1][:2]
++            data.qvel[:] = 0
++            mujoco.mj_forward(model, data)
++            data.qpos[2] += np.max(csm(model, data, data.qpos[:3], 0.0)[..., 2])
++            mujoco.mj_forward(model, data)
++
++    tilt = np.array(log["tilt"])
++    moving = np.linalg.norm(np.array(log["cmd"])[:, :2], axis=1) > 0.05
++    v = np.linalg.norm(np.array(log["qvel"])[:, :2], axis=1)
++    print(f"policy: {path}   terrain: {'flat' if args.flat else 'test stairs 13 cm'}   {args.minutes} min")
++    print(f"tilt mean {tilt.mean():.2f} deg | p95 {np.percentile(tilt, 95):.2f} | p99 {np.percentile(tilt, 99):.2f}"
++          f" | max {tilt.max():.2f}")
++    print(f"time above 10 deg: {100 * np.mean(tilt > 10):.2f} %   above 15 deg: {100 * np.mean(tilt > 15):.2f} %")
++    print(f"tilt while walking: mean {tilt[moving].mean():.2f}, stopped: mean {tilt[~moving].mean():.2f}")
++    g = np.array(log["ground"])
++    on_steps = g > 0.03
++    print(f"speed mean {v.mean():.2f} m/s, max {v.max():.2f} m/s | falls: {falls}")
++    print(f"ground under the body: max {g.max():.2f} m | time on steps {100 * on_steps.mean():.1f} %"
++          f" | tilt on steps: mean {tilt[on_steps].mean() if on_steps.any() else float('nan'):.2f},"
++          f" max {tilt[on_steps].max() if on_steps.any() else float('nan'):.2f}")
++    if args.out:
++        out = os.path.expanduser(args.out)
++        os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
++        np.savez_compressed(out, **{k: np.array(v) for k, v in log.items()},
++                            dt=cfg.ctrl_dt, policy=path, stairs=not args.flat, falls=falls)
++        print("saved", out)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/go2/robot_config.py b/go2/robot_config.py
+index 9d9c44f..b17578e 100644
+--- a/go2/robot_config.py
++++ b/go2/robot_config.py
+@@ -236,11 +236,23 @@ def level_config() -> config_dict.ConfigDict:
+     """PGTT + horizontal back: per-leg stance targets and a level-body reward."""
+     cfg = default_config()
+     cfg.level_body = True
+-    cfg.reward_config.scales.level = 1.0
++    cfg.reward_config.scales.level = 0.5
+     cfg.reward_config.scales.ang_vel_xy = -0.1
+     cfg.reward_config.level_sigma = 0.05        # ~6 deg tilt -> reward 0.37
+-    cfg.reward_config.max_stance_offset = 0.10  # m, limit of leg-length difference
++    cfg.reward_config.max_stance_offset = 0.12  # m, limit of leg-length difference
+     cfg.reward_config.max_swing_z = -0.10       # m, highest allowed swing target
++    # Back tilt: "level" pulls towards 0 deg, "tilt_limit" punishes hard above
++    # 6 deg, so that the tilt stays below the 10 deg the drone can land on.
++    cfg.reward_config.scales.tilt_limit = -50.0
++    cfg.reward_config.tilt_limit_deg = 6.0
++    # The level reward only counts while the robot follows the command
++    # (exp(-|v_cmd - v|^2 / 0.1)); the 17/11 policy learned to stop at the
++    # first 13 cm step to keep its back flat.
++    cfg.reward_config.level_track_sigma = 0.1
++    # Slower walking: the Crazyflie (max ~1 m/s) must be able to catch the robot.
++    # train.py keeps these for --method level instead of the +-1.0 default.
++    cfg.command_config.u_max = [0.4, 0.25, 0.6]
++    cfg.command_config.u_min = [-0.4, -0.25, -0.6]
+     return cfg
+ 
+ 
+diff --git a/robots/joystick_base.py b/robots/joystick_base.py
+index 815400e..12f959a 100644
+--- a/robots/joystick_base.py
++++ b/robots/joystick_base.py
+@@ -149,6 +149,7 @@ class Joystick_Base(robot_base.RobotEnv):
+       metrics[f"reward/{k}"] = jp.zeros(())
+     metrics["swing_peak"] = jp.zeros(())
+     metrics["tilt_deg"] = jp.zeros(())
++    metrics["over_10deg"] = jp.zeros(())
+ 
+     obs = self._get_obs(data, info)
+     reward, done = jp.zeros(2)
+@@ -237,6 +238,7 @@ class Joystick_Base(robot_base.RobotEnv):
+       state.metrics[f"reward/{k}"] = v
+     state.metrics["swing_peak"] = jp.mean(state.info["swing_peak"])
+     state.metrics["tilt_deg"] = self._tilt_deg(data)
++    state.metrics["over_10deg"] = (self._tilt_deg(data) > 10.0).astype(jp.float32)
+ 
+     done = done.astype(reward.dtype)
+     state = state.replace(data=data, obs=obs, reward=reward, done=done)
+@@ -389,7 +391,10 @@ class Joystick_Base(robot_base.RobotEnv):
+         "feet_phase":self._reward_feet_phase(
+             data, info["phase"],self._swing_target(info),self._stance_target(info)
+         ),
+-        "level":self._reward_level(self.get_upvector(data)),
++        "level":self._reward_level(
++            self.get_upvector(data), info["command"], self.get_local_linvel(data)
++        ),
++        "tilt_limit":self._cost_tilt_limit(data),
+         "body_height":self._reward_body_height(
+             data,info
+         ),
+@@ -442,10 +447,27 @@ class Joystick_Base(robot_base.RobotEnv):
+       peak = jp.minimum(peak, cfg.max_swing_z)
+     return peak
+ 
+-  def _reward_level(self, torso_zaxis: jax.Array) -> jax.Array:
++  def _reward_level(self, torso_zaxis: jax.Array, commands=None, local_vel=None) -> jax.Array:
+     # 1 when the back is horizontal, decays with sin^2(tilt).
++    # Gated by velocity tracking (level_track_sigma > 0): a robot that stops in
++    # front of a step to keep its back flat gets almost no level reward, so the
++    # policy cannot "buy" a flat back by refusing to climb.
++    cfg = self._config.reward_config
+     tilt_sq = jp.sum(jp.square(torso_zaxis[:2]))
+-    return jp.exp(-tilt_sq / self._config.reward_config.get("level_sigma", 0.01))
++    r = jp.exp(-tilt_sq / cfg.get("level_sigma", 0.01))
++    sig = cfg.get("level_track_sigma", 0.0)
++    if commands is not None and sig > 0:
++      err = jp.sum(jp.square(commands[:2] - local_vel[:2]))
++      r = r * jp.exp(-err / sig)
++    return r
++
++  def _cost_tilt_limit(self, data: mjx.Data) -> jax.Array:
++    # 0 below tilt_limit_deg, grows fast above it (rad^2). Keeps the back
++    # under 10 deg so the drone can still land, while "level" keeps pulling
++    # it towards 0.
++    lim = jp.deg2rad(self._config.reward_config.get("tilt_limit_deg", 6.0))
++    tilt = jp.deg2rad(self._tilt_deg(data))
++    return jp.square(jp.maximum(0.0, tilt - lim))
+ 
+   def _tilt_deg(self, data: mjx.Data) -> jax.Array:
+     up_z = jp.clip(self.get_upvector(data)[-1], -1.0, 1.0)
+diff --git a/training/train.py b/training/train.py
+index a456ebb..1a2cf70 100644
+--- a/training/train.py
++++ b/training/train.py
+@@ -118,6 +118,8 @@ def progress_training(num_steps, metrics,env_cfg):
+   print("ang vel",ang_tracking_per)
+   if "eval/episode_tilt_deg" in metrics:
+     print("mean tilt (deg)",metrics["eval/episode_tilt_deg"]/average_steps)
++  if "eval/episode_over_10deg" in metrics:
++    print("time above 10 deg (%)",100*metrics["eval/episode_over_10deg"]/average_steps)
+ 
+   # termination critiria
+   if len(y_data)>=2:
+@@ -160,7 +162,11 @@ def run_training(args,progress_fn):
+   elif args.method=="ablation_contact":
+     env_cfg=robot_cfg.ablation_contact_only_config()
+ 
+-  if args.eval_flag:
++  if args.method=="level":
++      # keep the slow command range from level_config()
++      if args.eval_flag:
++          env_cfg.pert_config.enable=False
++  elif args.eval_flag:
+       env_cfg.command_config.u_max=[0.7,0.7,0.7]
+       env_cfg.command_config.u_min=[-0.7,-0.7,-0.7]
+       env_cfg.pert_config.enable=False
