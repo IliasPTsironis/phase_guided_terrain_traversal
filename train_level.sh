@@ -11,7 +11,7 @@ for level in "${LEVELS[@]}"; do
     rm -rf "checks_stairs/checkpoint_${name}"
     extra=()
     [[ -n "$prev" ]] && extra=(--checkpoint_folder "checks_stairs/checkpoint_${prev}")
-    python3 -m training.train --robot go2 --method level --index "$name" \
+    python3 -m training.train --robot go2 --method level --num_envs 4096 --batch_size 1024 --num_minibatches 32 --index "$name" \
         --terrain_file "terrains/${level}.npy" --num_timesteps "$STEPS" \
         "${extra[@]}" 2>&1 | tee "logs_${name}.txt" || exit 1
     prev="$name"

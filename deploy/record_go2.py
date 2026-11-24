@@ -1,0 +1,305 @@
+"""Run a trained GO2 policy headless on the test terrain (pyramids with 12 cm
+steps), check it, and record its motion for drone_sim.
+
+  python deploy/record_go2.py --policy go2_level_level13_run0 --scenario stairs_up
+  python deploy/record_go2.py --policy go2_level_level13_run0 --scenario random \
+         --time 300 --seed 0 --out recordings/go2_random_s0.npz --video go2_random.mp4
+
+Scenarios
+  stairs_up : straight ahead at --vx over the pyramids (acceptance test)
+  random    : random commands every 1.5-4 s inside the level range
+              (+-0.4 / +-0.25 / +-0.6), 20 % stops, turns back near the edge
+  pyramids  : walks to random goals, 70 % of them on top of a pyramid, at a
+              random speed up to 0.4 m/s, with stops (for drone_sim recordings)
+Prints: highest ground reached under the body, back tilt (mean / max / time
+above 10 deg), falls. The .npz holds t, qpos (19), base velocity (world),
+command, tilt, ground under the body - everything drone_sim needs to replay.
+Physics is the real MuJoCo model with contacts, so the feet really step on
+the stairs.
+"""
+import argparse
+import os
+import sys
+
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+os.environ.setdefault("MUJOCO_GL", "egl")
+
+from functools import partial
+
+import mujoco
+import numpy as np
+import torch
+
+import policy_net as pn
+import robots
+import robots.base as robot_base
+import robots.gait as gait
+from cpu_heightmap.heightmap import create_sensor_matrix as _raw_sensor
+
+TERRAIN_GROUP = np.array([1, 0, 0, 0, 0, 0], np.uint8)     # floor + stairs only (robot geoms are group 2/3)
+
+
+def ground_below(m, d, xy, z_top=2.0):
+    gid = np.zeros(1, np.int32)
+    dist = mujoco.mj_ray(m, d, np.array([xy[0], xy[1], z_top]), np.array([0.0, 0.0, -1.0]),
+                         TERRAIN_GROUP, 1, -1, gid)
+    return z_top - dist if dist >= 0 else 0.0
+
+
+class RandomCommand:
+    def __init__(self, rng, u_min, u_max, hold=(1.5, 4.0), stop_prob=0.2, area=3.5):
+        self.rng, self.u_min, self.u_max = rng, np.array(u_min), np.array(u_max)
+        self.hold, self.stop_prob, self.area = hold, stop_prob, area
+        self.cmd = np.zeros(3)
+        self.t_next = 0.0
+
+    def __call__(self, t, pos, yaw):
+        if t >= self.t_next:
+            self.t_next = t + self.rng.uniform(*self.hold)
+            if self.rng.random() < self.stop_prob:
+                self.cmd = np.zeros(3)
+            else:
+                self.cmd = self.rng.uniform(self.u_min, self.u_max)
+                self.cmd[0] = abs(self.cmd[0]) * (1 if self.rng.random() < 0.8 else -1)   # mostly forward
+        cmd = self.cmd.copy()
+        if np.max(np.abs(pos[:2])) > self.area:           # near the edge: turn towards the centre
+            to_c = np.arctan2(-pos[1], -pos[0])
+            err = (to_c - yaw + np.pi) % (2 * np.pi) - np.pi
+            cmd[2] = np.clip(1.5 * err, self.u_min[2], self.u_max[2])
+            cmd[0] = 0.3 * self.u_max[0] if abs(err) < 1.0 else 0.0
+            cmd[1] = 0.0
+        return cmd
+
+
+class WaypointCommand:
+    """Walk to random goals, most of them on top of a pyramid, at a random
+    speed inside the level range; stop for a while now and then."""
+
+    def __init__(self, rng, u_min, u_max, tops, area=4.0, p_top=0.7, square=False):
+        self.rng, self.u_max, self.tops, self.area, self.p_top = rng, np.array(u_max), tops, area, p_top
+        self.square = square      # approach every pyramid face at right angles
+        self.queue = []
+        self.goal = None
+        self.speed = 0.0
+        self.t_stop_end = -1.0
+
+    def _new_goal(self, pos):
+        if self.queue:
+            self.goal = self.queue.pop(0)
+            return
+        if self.square and len(self.tops):
+            # Line up 1.3 m in front of a face of a pyramid, then walk straight
+            # over it along the x or y axis (perpendicular to the steps).
+            top = self.tops[self.rng.integers(len(self.tops))]
+            ax = np.eye(2)[self.rng.integers(2)] * self.rng.choice([-1.0, 1.0])
+            pre, post = top - 1.3 * ax, top + 1.3 * ax
+            if np.all(np.abs(pre) < self.area) and np.all(np.abs(post) < self.area):
+                self.goal, self.queue = pre, [pre + 0.25 * ax, post]
+                self.speed = self.rng.uniform(0.5, 1.0) * self.u_max[0]
+                return
+        if len(self.tops) and self.rng.random() < self.p_top:
+            # Walk OVER a pyramid: the goal is ~1 m beyond its top, on the far side
+            # (the tops are smaller than the robot, it cannot stop on them).
+            top = self.tops[self.rng.integers(len(self.tops))]
+            d = top - pos[:2]
+            self.goal = np.clip(top + d / max(np.linalg.norm(d), 1e-6) * 1.0, -self.area, self.area)
+            self.speed = self.rng.uniform(0.5, 1.0) * self.u_max[0]
+            return
+        else:
+            self.goal = self.rng.uniform(-self.area, self.area, 2)
+        self.speed = self.rng.uniform(0.5, 1.0) * self.u_max[0]
+
+    def __call__(self, t, pos, yaw):
+        if t < self.t_stop_end:
+            return np.zeros(3)
+        if self.goal is None or np.linalg.norm(self.goal - pos[:2]) < 0.25:
+            if self.goal is not None and self.rng.random() < 0.3:
+                self.t_stop_end = t + self.rng.uniform(1.0, 4.0)
+            self._new_goal(pos)
+        e = self.goal - pos[:2]
+        err = (np.arctan2(e[1], e[0]) - yaw + np.pi) % (2 * np.pi) - np.pi
+        wz = float(np.clip(1.5 * err, -self.u_max[2], self.u_max[2]))
+        vx = self.speed * max(0.0, np.cos(err)) ** 2
+        return np.array([vx, 0.0, wz])
+
+
+def pyramid_tops(m, top=0.36):
+    """xy of the highest boxes of the terrain (the pyramid tops)."""
+    out = []
+    for g in range(m.ngeom):
+        if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX:
+            b = m.geom_bodyid[g]
+            z_top = m.body_pos[b][2] + m.geom_pos[g][2] + m.geom_size[g][2]
+            if abs(z_top - top) < 0.01:
+                out.append(m.body_pos[b][:2] + m.geom_pos[g][:2])
+    return np.array(out)
+
+
+def terrain_boxes(m):
+    """Axis-aligned boxes of the terrain: (centre x, centre y, half x, half y, top z).
+    The test terrain only uses 90-degree rotations, so this is exact."""
+    out = []
+    for g in range(m.ngeom):
+        if m.geom_type[g] != mujoco.mjtGeom.mjGEOM_BOX:
+            continue
+        b = m.geom_bodyid[g]
+        R = np.zeros(9); mujoco.mju_quat2Mat(R, m.body_quat[b]); R = R.reshape(3, 3)
+        c = m.body_pos[b] + R @ m.geom_pos[g]
+        h = np.abs(R) @ m.geom_size[g]
+        out.append([c[0], c[1], h[0], h[1], c[2] + h[2]])
+    return np.array(out)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--robot", default="go2")
+    ap.add_argument("--policy", default="go2_level_level13_run0", help="name under policies/policy_<name>")
+    ap.add_argument("--method", default="level", help="observation layout: level/pgtt (same) or baseline")
+    ap.add_argument("--scenario", choices=["stairs_up", "random", "pyramids", "pyramids_square"], default="stairs_up")
+    ap.add_argument("--vx", type=float, default=0.4)
+    ap.add_argument("--time", type=float, default=None)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--start", type=float, nargs=2, default=None, help="start x y (default: stairs_up 0.6 -2.8, random 0 0)")
+    ap.add_argument("--freq", type=float, default=None, help="gait frequency (Hz)")
+    ap.add_argument("--out", default=None, help="recording .npz")
+    ap.add_argument("--video", default=None)
+    ap.add_argument("--step-height", type=float, default=None,
+                    help="rescale the terrain so every step is this high (m), e.g. 0.10")
+    ap.add_argument("--full-collision", action="store_true",
+                    help="body and legs collide too (training uses a feet-only model)")
+    args = ap.parse_args()
+    t_end = args.time or (20.0 if args.scenario == "stairs_up" else 120.0)
+    rng = np.random.default_rng(args.seed)
+
+    consts = robots.get_robot_config(args.robot)
+    cfg = consts.default_config()
+    lvl = consts.level_config() if hasattr(consts, "level_config") else cfg
+    u_min, u_max = list(lvl.command_config.u_min), list(lvl.command_config.u_max)
+    gait_freq = args.freq or consts.DEPLOY_DEFAULTS["gait_freq"]
+    sensor = partial(_raw_sensor, dist_x=consts.dist_x, dist_y=consts.dist_y,
+                     num_heightscans=consts.num_heightscans, num_widthscans=consts.num_widthscans)
+
+    xml = consts.TEST_STAIRS_XML
+    if args.full_collision:
+        # Same terrain, but the robot model with collisions on body, thighs and calves.
+        txt = xml.read_text().replace("go2_mjx_feetonly.xml", "go2_mjx.xml")
+        xml = xml.parent / "_terrain_test_fullcol.xml"
+        xml.write_text(txt)
+    m = mujoco.MjModel.from_xml_path(xml.as_posix(), assets=robot_base.get_assets(consts))
+    if args.step_height:
+        # Every box of the test terrain stands on the floor; its height is a whole
+        # number of steps. Scale all of them so one step = --step-height.
+        tops = [m.body_pos[m.geom_bodyid[g]][2] + m.geom_size[g][2]
+                for g in range(m.ngeom) if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX]
+        step0 = min(tops)
+        k = args.step_height / step0
+        for g in range(m.ngeom):
+            if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX:
+                m.body_pos[m.geom_bodyid[g]][2] *= k
+                m.geom_size[g][2] *= k
+        print(f"terrain steps rescaled: {step0 * 100:.0f} cm -> {args.step_height * 100:.0f} cm")
+    m.dof_damping[6:] = cfg.Kd
+    m.actuator_gainprm[:, 0] = cfg.Kp
+    m.actuator_biasprm[:, 1] = -cfg.Kp
+    m.opt.timestep = cfg.sim_dt
+    n_sub = int(round(cfg.ctrl_dt / cfg.sim_dt))
+    d = mujoco.MjData(m)
+    d.qpos[:] = m.keyframe("home").qpos
+    start = args.start if args.start is not None else ([0.6, -2.8] if args.scenario == "stairs_up" else [0.0, 0.0])
+    d.qpos[:2] = start          # stairs_up: straight +x over the pyramid at (2.45, -2.8)
+    default_pose = m.keyframe("home").qpos[7:].copy()
+    mujoco.mj_forward(m, d)
+    hs = sensor(m, d, d.qpos[:3], 0.0)
+    d.qpos[2] += np.max(hs[..., 2])
+    mujoco.mj_forward(m, d)
+
+    policy = pn.policy_net(policy_file=f"policies/policy_{args.policy}")
+    phase = gait.PHASES.copy()
+    last_action = np.zeros(12)
+    imu = m.site("imu").id
+    cmd_fn = None
+    if args.scenario == "random":
+        cmd_fn = RandomCommand(rng, u_min, u_max)
+    elif args.scenario in ("pyramids", "pyramids_square"):
+        tops = pyramid_tops(m)
+        print(f"{len(tops)} pyramid tops in the terrain")
+        cmd_fn = WaypointCommand(rng, u_min, u_max, tops, square=args.scenario == "pyramids_square")
+
+    ren = writer = cam = None
+    if args.video:
+        import imageio
+        ren = mujoco.Renderer(m, 480, 640)
+        writer = imageio.get_writer(args.video, fps=25, quality=7, macro_block_size=8)
+        cam = mujoco.MjvCamera()
+        cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+        cam.trackbodyid = m.body(consts.ROOT_BODY).id
+        cam.distance, cam.elevation, cam.azimuth = 2.2, -20, 135
+
+    log = {k: [] for k in ("t", "qpos", "vel", "cmd", "tilt", "ground")}
+    cmd = np.array([args.vx, 0.0, 0.0])
+    fell, k, t_vid = False, 0, 0.0
+    while d.time < t_end:
+        if k % n_sub == 0:
+            R = d.site_xmat[imu].reshape(3, 3)
+            yaw = np.arctan2(R[1, 0], R[0, 0])
+            if cmd_fn is not None:
+                cmd = cmd_fn(d.time, d.qpos[:3], yaw)
+            phase = np.fmod(phase + 2 * np.pi * gait_freq * cfg.ctrl_dt, 2 * np.pi)
+            z = sensor(m, d, d.qpos[:3], yaw)[..., 2].ravel()
+            obs = np.hstack([d.sensor("gyro").data, R.T @ np.array([0, 0, -1.0]), d.qpos[7:] - default_pose,
+                             d.qvel[6:], np.cos(phase), np.sin(phase), z - np.min(z), gait_freq,
+                             last_action, cmd]) if args.method != "baseline" else \
+                np.hstack([d.sensor("gyro").data, R.T @ np.array([0, 0, -1.0]), d.qpos[7:] - default_pose,
+                           d.qvel[6:], z - np.min(z), last_action, cmd])
+            with torch.no_grad():
+                last_action = policy(torch.tensor(obs, dtype=torch.float32).reshape(1, -1)).numpy().ravel()
+            d.ctrl[:] = default_pose + cfg.action_scale * last_action
+            up = R[2, 2]
+            tilt = float(np.rad2deg(np.arccos(np.clip(up, -1, 1))))
+            log["t"].append(d.time); log["qpos"].append(d.qpos.copy()); log["vel"].append(d.qvel[:3].copy())
+            log["cmd"].append(cmd.copy()); log["tilt"].append(tilt)
+            log["ground"].append(ground_below(m, d, d.qpos[:2]))
+            if up < 0.5:
+                fell = True
+                print(f"FELL at t = {d.time:.1f} s")
+                break
+        mujoco.mj_step(m, d)
+        k += 1
+        if writer is not None and d.time >= t_vid:
+            t_vid += 1 / 25
+            ren.update_scene(d, camera=cam)
+            writer.append_data(ren.render())
+    if writer is not None:
+        writer.close()
+
+    tilt = np.array(log["tilt"]); g = np.array(log["ground"]); q = np.array(log["qpos"])
+    # Distance over 1 s windows: the trunk sways +-1-2 cm at the gait frequency,
+    # which a step-by-step sum would count as walking.
+    k1 = max(1, int(round(1.0 / cfg.ctrl_dt)))
+    dist = float(np.sum(np.linalg.norm(np.diff(q[::k1, :2], axis=0), axis=1))) if len(q) > k1 else 0.0
+    print(f"\n{'FULL collision model' if args.full_collision else 'feet-only collision model (as in training)'}")
+    print(f"policy {args.policy}  scenario {args.scenario}  {log['t'][-1]:.1f} s  walked {dist:.1f} m")
+    print(f"  highest ground under the body: {g.max():.2f} m")
+    print(f"  back tilt: mean {tilt.mean():.1f} deg, max {tilt.max():.1f} deg, "
+          f"above 10 deg {100 * np.mean(tilt > 10):.1f} % of the time")
+    print(f"  fell: {'YES' if fell else 'no'}")
+    cmd_arr = np.array(log["cmd"])
+    if len(q) > k1:
+        net = np.linalg.norm(q[k1:, :2] - q[:-k1, :2], axis=1) / (k1 * cfg.ctrl_dt)
+        asked = np.abs(cmd_arr[:-k1, 0]) > 0.1
+        if asked.any():
+            print(f"  asked to walk: mean command {np.abs(cmd_arr[:-k1, 0])[asked].mean():.2f} m/s, "
+                  f"real speed {net[asked].mean():.2f} m/s, stuck (< 0.05 m/s) {100 * np.mean(net[asked] < 0.05):.0f} %")
+    if args.out:
+        os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+        np.savez_compressed(args.out, t=np.array(log["t"]), qpos=q, vel=np.array(log["vel"]),
+                            cmd=np.array(log["cmd"]), tilt=tilt, ground=g,
+                            boxes=terrain_boxes(m), dt=cfg.ctrl_dt,
+                            terrain_xml=str(consts.TEST_STAIRS_XML), policy=args.policy,
+                            full_collision=args.full_collision)
+        print("saved", args.out)
+
+
+if __name__ == "__main__":
+    main()
