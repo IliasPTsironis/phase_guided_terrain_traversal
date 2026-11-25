@@ -138,7 +138,7 @@ def run_training(args,progress_fn):
 
   env_name = robot_cfg.ROBOT_NAME
 
-  if args.method in ("pgtt", "level", "ablation_phase", "ablation_contact"):
+  if args.method in ("pgtt", "level", "level_climb", "ablation_phase", "ablation_contact"):
     from robots.joystick_pgtt import Joystick
   elif args.method=="baseline":
     from robots.joystick import Joystick
@@ -153,6 +153,8 @@ def run_training(args,progress_fn):
     env_cfg=robot_cfg.default_config()
   elif args.method=="level":
     env_cfg=robot_cfg.level_config()
+  elif args.method=="level_climb":
+    env_cfg=robot_cfg.level_climb_config()
   elif args.method=="baseline":
     env_cfg=robot_cfg.baseline_config()
   elif args.method=="wild":
@@ -162,7 +164,7 @@ def run_training(args,progress_fn):
   elif args.method=="ablation_contact":
     env_cfg=robot_cfg.ablation_contact_only_config()
 
-  if args.method=="level":
+  if args.method in ("level", "level_climb"):
       pass  # slow command range from level_config()
   elif args.eval_flag:
       env_cfg.command_config.u_max=[0.7,0.7,0.7]

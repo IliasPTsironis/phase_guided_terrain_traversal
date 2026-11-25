@@ -254,6 +254,23 @@ def level_config() -> config_dict.ConfigDict:
     return cfg
 
 
+def level_climb_config() -> config_dict.ConfigDict:
+    """level + climbing (26/11/2026). The level policy stalled in front of the
+    next step (route test: stuck 74-96 % of the time, even when meeting the
+    steps at 0 deg). Two reasons:
+    1. With slow commands (<= 0.4 m/s) and tracking_sigma 0.25, standing still
+       still earns exp(-0.3^2/0.25) = 70 % of the tracking reward, so stopping
+       is cheap. Here standing still earns 17 %.
+    2. The tilt penalty started at 6 deg, while the drone landing tolerates
+       10-15 deg. Climbing the next step needs a few degrees for a moment.
+    """
+    cfg = level_config()
+    cfg.reward_config.tracking_sigma = 0.05       # standing at 0.3 m/s -> exp(-1.8) = 0.17
+    cfg.reward_config.level_track_sigma = 0.03    # level reward only while really walking
+    cfg.reward_config.tilt_limit_deg = 10.0       # penalty from 10 deg (tolerance 10-15 deg)
+    return cfg
+
+
 def wild_config() -> config_dict.ConfigDict:
     return config_dict.create(
         ctrl_dt=0.02,
