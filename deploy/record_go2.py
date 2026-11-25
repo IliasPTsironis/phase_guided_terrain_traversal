@@ -11,6 +11,11 @@ Scenarios
               (+-0.4 / +-0.25 / +-0.6), 20 % stops, turns back near the edge
   pyramids  : walks to random goals, 70 % of them on top of a pyramid, at a
               random speed up to 0.4 m/s, with stops (for drone_sim recordings)
+  route     : checkpoints, every leg crosses a pyramid at up to --max-angle
+  nature    : checkpoints A -> B -> C ... 2-3.5 m apart on the random rough
+              terrain of --terrain (steps meet the robot at any angle), no
+              U-turns, never stops after the start
+  python deploy/record_go2.py --terrain terrains/nature10.npy --terrain-env 3 --scenario nature
 Prints: highest ground reached under the body, back tilt (mean / max / time
 above 10 deg), falls. The .npz holds t, qpos (19), base velocity (world),
 command, tilt, ground under the body - everything drone_sim needs to replay.
@@ -188,6 +193,61 @@ class RouteCommand:
         return np.array([vx, 0.0, wz])
 
 
+class NatureRouteCommand:
+    """Checkpoints A -> B -> C ... on the rough terrain: each next checkpoint
+    2-3.5 m away, at most +-100 deg from the current heading (no U-turns),
+    inside the rough area. Constant speed per leg; after the first 2 s it
+    never stops (turns are walked as arcs)."""
+
+    def __init__(self, rng, u_max, area=2.8, speed=(0.3, 0.4), min_fwd=0.35):
+        self.rng, self.area, self.speed_rng, self.min_fwd = rng, area, speed, min_fwd
+        self.wz_max = float(u_max[2])
+        self.goal, self.speed, self.t_start = None, 0.0, 2.0
+        self.crossings, self.angles = 0, []
+
+    def _plan(self, pos, yaw):
+        for _ in range(200):
+            a = yaw + np.deg2rad(self.rng.uniform(-100, 100))
+            g = pos[:2] + self.rng.uniform(2.0, 3.5) * np.array([np.cos(a), np.sin(a)])
+            if np.all(np.abs(g) < self.area):
+                return g
+        return self.rng.uniform(-1.0, 1.0, 2)          # near the edge: back towards the middle
+
+    def __call__(self, t, pos, yaw):
+        if t < self.t_start:
+            return np.zeros(3)
+        if self.goal is None or np.linalg.norm(self.goal - pos[:2]) < 0.3:
+            if self.goal is not None:
+                self.crossings += 1
+            self.goal = self._plan(pos, yaw)
+            self.speed = self.rng.uniform(*self.speed_rng)
+        e = self.goal - pos[:2]
+        err = (np.arctan2(e[1], e[0]) - yaw + np.pi) % (2 * np.pi) - np.pi
+        wz = float(np.clip(2.0 * err, -self.wz_max, self.wz_max))
+        vx = self.speed * max(self.min_fwd, max(0.0, np.cos(err)) ** 2)
+        return np.array([vx, 0.0, wz])
+
+
+def load_terrain(m, path, env):
+    """Put the boxes of one terrain of a .npy (nature_terrain.py / levelXX.npy
+    layout) into the box geoms of the test scene; the rest go far away."""
+    rows = np.load(path)[env]
+    rows = rows[rows[:, 2] < 50]                     # used boxes only
+    box_geoms = [g for g in range(m.ngeom) if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX]
+    if len(rows) > len(box_geoms):
+        raise SystemExit(f"terrain has {len(rows)} boxes, the test scene only {len(box_geoms)}")
+    for i, g in enumerate(box_geoms):
+        b = m.geom_bodyid[g]
+        if i < len(rows):
+            m.body_pos[b], m.body_quat[b], m.geom_size[g] = rows[i, :3], rows[i, 3:7], rows[i, 7:]
+        else:
+            m.body_pos[b], m.body_quat[b], m.geom_size[g] = [200.0 + i, 200.0, -5.0], [1, 0, 0, 0], [0.05, 0.05, 0.05]
+        m.geom_rbound[g] = float(np.linalg.norm(m.geom_size[g]))
+        m.geom_aabb[g] = np.r_[0.0, 0.0, 0.0, m.geom_size[g]]
+    print(f"terrain {path} #{env}: {len(rows)} boxes, step {100 * 2 * rows[:, 9].min():.1f} cm, "
+          f"highest {np.max(rows[:, 2] + rows[:, 9]):.2f} m")
+
+
 def pyramid_tops(m):
     """xy of the highest boxes of the terrain (the pyramid tops), whatever their height."""
     rows = []
@@ -214,7 +274,8 @@ def terrain_boxes(m):
         R = np.zeros(9); mujoco.mju_quat2Mat(R, m.body_quat[b]); R = R.reshape(3, 3)
         c = m.body_pos[b] + R @ m.geom_pos[g]
         h = np.abs(R) @ m.geom_size[g]
-        out.append([c[0], c[1], h[0], h[1], c[2] + h[2]])
+        if c[2] + h[2] > 0.005 and abs(c[0]) < 50 and abs(c[1]) < 50:     # skip parked boxes
+            out.append([c[0], c[1], h[0], h[1], c[2] + h[2]])
     return np.array(out)
 
 
@@ -223,7 +284,7 @@ def main():
     ap.add_argument("--robot", default="go2")
     ap.add_argument("--policy", default="go2_level_level13_run0", help="name under policies/policy_<name>")
     ap.add_argument("--method", default="level", help="observation layout: level/pgtt (same) or baseline")
-    ap.add_argument("--scenario", choices=["stairs_up", "random", "pyramids", "pyramids_square", "route"],
+    ap.add_argument("--scenario", choices=["stairs_up", "random", "pyramids", "pyramids_square", "route", "nature"],
                     default="stairs_up")
     ap.add_argument("--max-angle", type=float, default=45.0, help="route: max angle to the step face (deg)")
     ap.add_argument("--speed", type=float, nargs=2, default=[0.3, 0.4], metavar=("MIN", "MAX"),
@@ -238,6 +299,9 @@ def main():
     ap.add_argument("--video", default=None)
     ap.add_argument("--step-height", type=float, default=None,
                     help="rescale the terrain so every step is this high (m), e.g. 0.10")
+    ap.add_argument("--terrain", default=None,
+                    help="terrain .npy (terrain/nature_terrain.py) instead of the pyramids of the test scene")
+    ap.add_argument("--terrain-env", type=int, default=0, help="which terrain of the .npy")
     ap.add_argument("--full-collision", action="store_true",
                     help="body and legs collide too (training uses a feet-only model)")
     args = ap.parse_args()
@@ -259,7 +323,9 @@ def main():
         xml = xml.parent / "_terrain_test_fullcol.xml"
         xml.write_text(txt)
     m = mujoco.MjModel.from_xml_path(xml.as_posix(), assets=robot_base.get_assets(consts))
-    if args.step_height:
+    if args.terrain:
+        load_terrain(m, args.terrain, args.terrain_env)
+    if args.step_height and not args.terrain:
         # Every box of the test terrain stands on the floor; its height is a whole
         # number of steps. Scale all of them so one step = --step-height.
         tops = [m.body_pos[m.geom_bodyid[g]][2] + m.geom_size[g][2]
@@ -293,6 +359,8 @@ def main():
     cmd_fn = None
     if args.scenario == "random":
         cmd_fn = RandomCommand(rng, u_min, u_max)
+    elif args.scenario == "nature":
+        cmd_fn = NatureRouteCommand(rng, u_max, speed=tuple(args.speed))
     elif args.scenario == "route":
         tops = pyramid_tops(m)
         print(f"{len(tops)} pyramid tops in the terrain")
@@ -362,6 +430,8 @@ def main():
     print(f"  back tilt: mean {tilt.mean():.1f} deg, max {tilt.max():.1f} deg, "
           f"above 10 deg {100 * np.mean(tilt > 10):.1f} % of the time")
     print(f"  fell: {'YES' if fell else 'no'}")
+    if isinstance(cmd_fn, NatureRouteCommand):
+        print(f"  route: {cmd_fn.crossings} legs finished (checkpoints reached)")
     if isinstance(cmd_fn, RouteCommand):
         a = np.abs(cmd_fn.angles) if cmd_fn.angles else np.zeros(1)
         print(f"  route: {cmd_fn.crossings} legs finished, approach angle to the steps "

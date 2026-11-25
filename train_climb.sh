@@ -1,10 +1,14 @@
 #!/bin/bash
 # Fine-tuning of the level policy for climbing (level_climb_config), starting
-# from the trained go2_level_level13_run0 checkpoint: 10 cm steps, then 13 cm.
+# from the trained go2_level_level13_run0 checkpoint, on the random "natural"
+# rough terrain of terrain/nature_terrain.py: steps up to 7 cm, then up to 10 cm.
+# Make the terrains first:
+#   python terrain/nature_terrain.py --height 0.07 --seed 1 --out terrains/nature07.npy
+#   python terrain/nature_terrain.py --height 0.10 --seed 0 --out terrains/nature10.npy
 # Usage (from the repository root):  bash train_climb.sh [steps_per_level]
 set -o pipefail
 STEPS="${1:-200_000_000}"
-LEVELS=("level10" "level13")
+LEVELS=("nature07" "nature10")
 prev="go2_level_level13_run0"
 for level in "${LEVELS[@]}"; do
     name="go2_climb_${level}_run0"
