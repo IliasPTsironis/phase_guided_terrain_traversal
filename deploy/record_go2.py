@@ -93,7 +93,7 @@ class WaypointCommand:
             # over it along the x or y axis (perpendicular to the steps).
             top = self.tops[self.rng.integers(len(self.tops))]
             ax = np.eye(2)[self.rng.integers(2)] * self.rng.choice([-1.0, 1.0])
-            pre, post = top - 1.3 * ax, top + 1.3 * ax
+            pre, post = top - 2.2 * ax, top + 1.5 * ax
             if np.all(np.abs(pre) < self.area) and np.all(np.abs(post) < self.area):
                 self.goal, self.queue = pre, [pre + 0.25 * ax, post]
                 self.speed = self.rng.uniform(0.5, 1.0) * self.u_max[0]
@@ -114,7 +114,7 @@ class WaypointCommand:
         if t < self.t_stop_end:
             return np.zeros(3)
         if self.goal is None or np.linalg.norm(self.goal - pos[:2]) < 0.25:
-            if self.goal is not None and self.rng.random() < 0.3:
+            if self.goal is not None and not self.square and self.rng.random() < 0.3:
                 self.t_stop_end = t + self.rng.uniform(1.0, 4.0)
             self._new_goal(pos)
         e = self.goal - pos[:2]
@@ -124,16 +124,83 @@ class WaypointCommand:
         return np.array([vx, 0.0, wz])
 
 
-def pyramid_tops(m, top=0.36):
-    """xy of the highest boxes of the terrain (the pyramid tops)."""
-    out = []
+class RouteCommand:
+    """A route of checkpoints A -> B -> C ..., each leg crossing one pyramid
+    (up and down) on a straight line. The crossing direction is the normal of a
+    pyramid face turned by a random angle in [-max_angle, +max_angle], so the
+    steps are often met at an angle. No U-turns: the next pyramid is chosen
+    ahead of the robot. Speed is constant along a leg (momentum). Once it
+    starts walking it NEVER stops (the drone must land on a moving robot):
+    no stops between legs, turns are walked as arcs (forward speed at least
+    min_fwd of the leg speed)."""
+
+    def __init__(self, rng, u_max, tops, area=4.4, max_angle=45.0, run_up=2.2, run_out=1.6,
+                 speed=(0.3, 0.4), stop_prob=0.0, min_fwd=0.35):
+        self.rng, self.tops, self.area = rng, tops, area
+        self.max_angle, self.run_up, self.run_out = np.deg2rad(max_angle), run_up, run_out
+        self.speed_rng, self.stop_prob, self.min_fwd = speed, stop_prob, min_fwd
+        self.wz_max = float(u_max[2])
+        self.queue, self.goal, self.speed = [], None, 0.0
+        self.t_stop_end = 2.0       # stands still only at the start (the drone takes off from its back)
+        self.crossings, self.angles = 0, []
+
+    def _plan(self, pos, yaw):
+        fwd = np.array([np.cos(yaw), np.sin(yaw)])
+        for _ in range(300):
+            top = self.tops[self.rng.integers(len(self.tops))]
+            normal = np.eye(2)[self.rng.integers(2)] * self.rng.choice([-1.0, 1.0])
+            dlt = self.rng.uniform(-self.max_angle, self.max_angle)
+            c, s = np.cos(dlt), np.sin(dlt)
+            u = np.array([c * normal[0] - s * normal[1], s * normal[0] + c * normal[1]])
+            start, end = top - self.run_up * u, top + self.run_out * u
+            if not (np.all(np.abs(start) < self.area) and np.all(np.abs(end) < self.area)):
+                continue
+            to_start = start - pos[:2]
+            d = np.linalg.norm(to_start)
+            if d > 0.3 and np.dot(to_start / d, fwd) < -0.2:     # far behind the robot: a U-turn
+                continue
+            if np.dot(u, fwd) < -0.2:                            # crossing against the heading
+                continue
+            self.queue = [start, end]
+            self.crossing_planned = True
+            self.angles.append(float(np.rad2deg(dlt)))
+            self.speed = self.rng.uniform(*self.speed_rng)
+            return
+        self.crossing_planned = False
+        self.queue = [self.rng.uniform(-1.0, 1.0, 2)]           # near the edge: back to the middle
+        self.speed = self.rng.uniform(*self.speed_rng)
+
+    def __call__(self, t, pos, yaw):
+        if t < self.t_stop_end:
+            return np.zeros(3)
+        if self.goal is None or np.linalg.norm(self.goal - pos[:2]) < 0.3:
+            if self.goal is not None and not self.queue:          # a leg is finished
+                self.crossings += int(getattr(self, "crossing_planned", False))
+                if self.rng.random() < self.stop_prob:
+                    self.t_stop_end = t + self.rng.uniform(1.0, 3.0)
+            if not self.queue:
+                self._plan(pos, yaw)
+            self.goal = self.queue.pop(0)
+        e = self.goal - pos[:2]
+        err = (np.arctan2(e[1], e[0]) - yaw + np.pi) % (2 * np.pi) - np.pi
+        wz = float(np.clip(2.0 * err, -self.wz_max, self.wz_max))
+        vx = self.speed * max(self.min_fwd, max(0.0, np.cos(err)) ** 2)
+        return np.array([vx, 0.0, wz])
+
+
+def pyramid_tops(m):
+    """xy of the highest boxes of the terrain (the pyramid tops), whatever their height."""
+    rows = []
     for g in range(m.ngeom):
-        if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX:
-            b = m.geom_bodyid[g]
-            z_top = m.body_pos[b][2] + m.geom_pos[g][2] + m.geom_size[g][2]
-            if abs(z_top - top) < 0.01:
-                out.append(m.body_pos[b][:2] + m.geom_pos[g][:2])
-    return np.array(out)
+        if m.geom_type[g] != mujoco.mjtGeom.mjGEOM_BOX:
+            continue
+        b = m.geom_bodyid[g]
+        rows.append((m.body_pos[b][2] + m.geom_pos[g][2] + m.geom_size[g][2],
+                     m.body_pos[b][:2] + m.geom_pos[g][:2]))
+    if not rows:
+        return np.zeros((0, 2))
+    top = max(r[0] for r in rows)
+    return np.array([xy for z, xy in rows if z > top - 0.01])
 
 
 def terrain_boxes(m):
@@ -156,7 +223,12 @@ def main():
     ap.add_argument("--robot", default="go2")
     ap.add_argument("--policy", default="go2_level_level13_run0", help="name under policies/policy_<name>")
     ap.add_argument("--method", default="level", help="observation layout: level/pgtt (same) or baseline")
-    ap.add_argument("--scenario", choices=["stairs_up", "random", "pyramids", "pyramids_square"], default="stairs_up")
+    ap.add_argument("--scenario", choices=["stairs_up", "random", "pyramids", "pyramids_square", "route"],
+                    default="stairs_up")
+    ap.add_argument("--max-angle", type=float, default=45.0, help="route: max angle to the step face (deg)")
+    ap.add_argument("--speed", type=float, nargs=2, default=[0.3, 0.4], metavar=("MIN", "MAX"),
+                    help="route: walking speed of each leg, random in [MIN, MAX] m/s (the level policy "
+                         "was trained up to 0.4 m/s)")
     ap.add_argument("--vx", type=float, default=0.4)
     ap.add_argument("--time", type=float, default=None)
     ap.add_argument("--seed", type=int, default=0)
@@ -221,6 +293,12 @@ def main():
     cmd_fn = None
     if args.scenario == "random":
         cmd_fn = RandomCommand(rng, u_min, u_max)
+    elif args.scenario == "route":
+        tops = pyramid_tops(m)
+        print(f"{len(tops)} pyramid tops in the terrain")
+        cmd_fn = RouteCommand(rng, u_max, tops, max_angle=args.max_angle, speed=tuple(args.speed))
+        if args.speed[1] > u_max[0] + 1e-6:
+            print(f"note: --speed {args.speed[1]} m/s is above the policy's training range ({u_max[0]} m/s)")
     elif args.scenario in ("pyramids", "pyramids_square"):
         tops = pyramid_tops(m)
         print(f"{len(tops)} pyramid tops in the terrain")
@@ -284,6 +362,10 @@ def main():
     print(f"  back tilt: mean {tilt.mean():.1f} deg, max {tilt.max():.1f} deg, "
           f"above 10 deg {100 * np.mean(tilt > 10):.1f} % of the time")
     print(f"  fell: {'YES' if fell else 'no'}")
+    if isinstance(cmd_fn, RouteCommand):
+        a = np.abs(cmd_fn.angles) if cmd_fn.angles else np.zeros(1)
+        print(f"  route: {cmd_fn.crossings} legs finished, approach angle to the steps "
+              f"mean {a.mean():.0f} deg, max {a.max():.0f} deg")
     cmd_arr = np.array(log["cmd"])
     if len(q) > k1:
         net = np.linalg.norm(q[k1:, :2] - q[:-k1, :2], axis=1) / (k1 * cfg.ctrl_dt)
@@ -291,6 +373,16 @@ def main():
         if asked.any():
             print(f"  asked to walk: mean command {np.abs(cmd_arr[:-k1, 0])[asked].mean():.2f} m/s, "
                   f"real speed {net[asked].mean():.2f} m/s, stuck (< 0.05 m/s) {100 * np.mean(net[asked] < 0.05):.0f} %")
+            # Where does it get stuck? On which level of the pyramid (step 1, 2, ... top).
+            stuck = asked & (net < 0.05)
+            if stuck.any():
+                bx = terrain_boxes(m)
+                step = bx[:, 4].min() if len(bx) else 0.1          # one step = the lowest box
+                n_top = int(round(bx[:, 4].max() / step)) if len(bx) else 0
+                lev = np.clip(np.round(g[:-k1][stuck] / step).astype(int), 0, n_top)
+                names = ["floor"] + [f"step {i}" for i in range(1, n_top)] + ["top"]
+                parts = [f"{names[i]} {100 * np.mean(lev == i):.0f} %" for i in range(n_top + 1) if np.any(lev == i)]
+                print(f"  where stuck (level under the body): {', '.join(parts)}")
     if args.out:
         os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
         np.savez_compressed(args.out, t=np.array(log["t"]), qpos=q, vel=np.array(log["vel"]),
