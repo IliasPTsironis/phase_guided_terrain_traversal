@@ -201,6 +201,10 @@ class Joystick_Base(robot_base.RobotEnv):
     state.info["stance_offset"]=self._stance_offset(data)
 
     obs = self._get_obs(data, state.info)
+    # Guard against a numerically exploded simulation (seen with the full
+    # collision model): end that episode and keep NaN/inf out of the
+    # observations, otherwise one env poisons the whole PPO update.
+    obs = jax.tree.map(lambda x: jp.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0), obs)
 
     done = self._get_termination(data)
 
@@ -212,7 +216,7 @@ class Joystick_Base(robot_base.RobotEnv):
         for k, v in rewards.items()
         if k in self._config.reward_config.scales
     }
-    reward = jp.clip(sum(rewards.values()) * self.dt, 0.0, 10000.0)
+    reward = jp.nan_to_num(jp.clip(sum(rewards.values()) * self.dt, 0.0, 10000.0))
 
     state.info["last_last_act"] = state.info["last_act"]
     state.info["last_act"] = action
@@ -246,8 +250,9 @@ class Joystick_Base(robot_base.RobotEnv):
 
   def _get_termination(self, data: mjx.Data) -> jax.Array:
     fall_termination = self.get_upvector(data)[-1] < 0.0
-
-    return fall_termination
+    exploded = (jp.any(~jp.isfinite(data.qpos)) | jp.any(~jp.isfinite(data.qvel))
+                | (jp.max(jp.abs(data.qvel)) > 1e3))
+    return fall_termination | exploded
 
   def _get_obs(
       self, data: mjx.Data, info: dict[str, Any]

@@ -1,0 +1,24 @@
+#!/bin/bash
+# Resume the full-collision training after a NaN, with a smaller learning rate
+# and the NaN guard of robots/joystick_base.py.
+#   FROM=go2_full_nature07_run0 LEVELS="nature07 nature10" bash train_full2.sh
+#   FROM=go2_full_nature10_run0 LEVELS="nature10" bash train_full2.sh
+# FROM is the checkpoint folder (checks_stairs/checkpoint_<FROM>) to start
+# from: first clean it with deploy/export_checkpoint.py --prune.
+set -o pipefail
+export PYTHONUNBUFFERED=1
+STEPS="${STEPS:-200_000_000}"
+LR="${LR:-1e-4}"
+read -ra LEVELS <<< "${LEVELS:-nature07 nature10}"
+prev="${FROM:?set FROM=<checkpoint name>, e.g. FROM=go2_full_nature07_run0}"
+for level in "${LEVELS[@]}"; do
+    name="go2_full2_${level}_run0"
+    echo "=== $name from $prev  lr $LR  ($(date)) ==="
+    rm -rf "checks_stairs/checkpoint_${name}"
+    python3 -m training.train --robot go2 --method level_climb --task_name stairs_full \
+        --num_envs 4096 --batch_size 1024 --num_minibatches 32 --index "$name" --learning_rate "$LR" \
+        --terrain_file "terrains/${level}.npy" --num_timesteps "$STEPS" \
+        --checkpoint_folder "checks_stairs/checkpoint_${prev}" 2>&1 | tee "logs_${name}.txt" || exit 1
+    prev="$name"
+done
+echo "=== finished $(date) ==="
