@@ -308,6 +308,18 @@ def level_climb_config() -> config_dict.ConfigDict:
     return cfg
 
 
+def level_full_config() -> config_dict.ConfigDict:
+    """level_climb for the full collision model (26/11/2026). Trained with
+    body, thighs and calves colliding, the policy kept the back level by
+    sinking the trunk to ~10 cm above the step and crawled / got stuck (test:
+    stuck 89-99 %). Here the trunk must stay at least min_body_height above
+    the ground under it (nominal standing height ~0.27 m)."""
+    cfg = level_climb_config()
+    cfg.reward_config.scales.body_low = -150.0
+    cfg.reward_config.min_body_height = 0.22
+    return cfg
+
+
 def wild_config() -> config_dict.ConfigDict:
     return config_dict.create(
         ctrl_dt=0.02,

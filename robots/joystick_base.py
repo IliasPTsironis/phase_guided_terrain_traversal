@@ -150,6 +150,7 @@ class Joystick_Base(robot_base.RobotEnv):
     metrics["swing_peak"] = jp.zeros(())
     metrics["tilt_deg"] = jp.zeros(())
     metrics["over_10deg"] = jp.zeros(())
+    metrics["body_clearance"] = jp.zeros(())
 
     obs = self._get_obs(data, info)
     reward, done = jp.zeros(2)
@@ -243,6 +244,7 @@ class Joystick_Base(robot_base.RobotEnv):
     state.metrics["swing_peak"] = jp.mean(state.info["swing_peak"])
     state.metrics["tilt_deg"] = self._tilt_deg(data)
     state.metrics["over_10deg"] = (self._tilt_deg(data) > 10.0).astype(jp.float32)
+    state.metrics["body_clearance"] = self._body_clearance(data, state.info)
 
     done = done.astype(reward.dtype)
     state = state.replace(data=data, obs=obs, reward=reward, done=done)
@@ -399,6 +401,7 @@ class Joystick_Base(robot_base.RobotEnv):
         "level":self._reward_level(self.get_upvector(data))
             * self._level_track_gate(info["command"], self.get_local_linvel(data)),
         "tilt_limit":self._cost_tilt_limit(data),
+        "body_low":self._cost_body_low(data, info),
         "body_height":self._reward_body_height(
             data,info
         ),
@@ -467,6 +470,20 @@ class Joystick_Base(robot_base.RobotEnv):
     lim = jp.deg2rad(self._config.reward_config.get("tilt_limit_deg", 6.0))
     tilt = jp.deg2rad(self._tilt_deg(data))
     return jp.square(jp.maximum(0.0, tilt - lim))
+
+  def _body_clearance(self, data: mjx.Data, info: dict[str, Any]) -> jax.Array:
+    # Height of the trunk above the ground right under it (mean of the
+    # 3x3 heightscan points around the centre).
+    hs = info["heightscan"][..., 2]
+    i, j = hs.shape[0] // 2, hs.shape[1] // 2
+    return data.qpos[2] - jp.mean(hs[i - 1:i + 2, j - 1:j + 2])
+
+  def _cost_body_low(self, data: mjx.Data, info: dict[str, Any]) -> jax.Array:
+    # With the full collision model the level policy learned to "crawl" with
+    # the belly and thighs almost on the step (trunk ~10 cm above it instead
+    # of ~27 cm) and got stuck. 0 above min_body_height, grows below it (m^2).
+    h_min = self._config.reward_config.get("min_body_height", 0.22)
+    return jp.square(jp.maximum(0.0, h_min - self._body_clearance(data, info)))
 
   def _tilt_deg(self, data: mjx.Data) -> jax.Array:
     up_z = jp.clip(self.get_upvector(data)[-1], -1.0, 1.0)

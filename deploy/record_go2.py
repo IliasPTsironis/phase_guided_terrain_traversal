@@ -433,6 +433,9 @@ def main():
     print(f"  back tilt: mean {tilt.mean():.1f} deg, max {tilt.max():.1f} deg, "
           f"above 10 deg {100 * np.mean(tilt > 10):.1f} % of the time")
     print(f"  fell: {'YES' if fell else 'no'}")
+    clr = q[:, 2] - g
+    print(f"  trunk above the ground under it: mean {clr.mean():.2f} m, lowest {clr.min():.2f} m "
+          f"(standing ~0.27 m), below 0.20 m {100 * np.mean(clr < 0.20):.0f} % of the time")
     if isinstance(cmd_fn, NatureRouteCommand):
         print(f"  route: {cmd_fn.crossings} legs finished (checkpoints reached)")
     if isinstance(cmd_fn, RouteCommand):
