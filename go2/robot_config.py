@@ -19,16 +19,36 @@ FULL_COLLISIONS_FLAT_TERRAIN_XML = ROOT_PATH / "xmls" / "scene_mjx_fullcollision
 # Training on the feet-only scene let the level policy rest its calves/knees on
 # step edges, which a real robot (and --full-collision tests) cannot do.
 FULL_COLLISIONS_STAIRS_XML = ROOT_PATH / "xmls" / "terrain_scene_mjx_fullcol.xml"
+FULL_COLLISIONS_ROBOT_XML = ROOT_PATH / "xmls" / "go2_mjx_fullcol.xml"
+
+
+def _write_if_changed(path: epath.Path, txt: str) -> epath.Path:
+  if not path.exists() or path.read_text() != txt:
+    path.write_text(txt)
+  return path
+
+
+def full_collisions_robot_xml() -> epath.Path:
+  """go2_mjx_feetonly.xml with the collision geoms of body, hips, thighs and
+  calves switched on (contype 1 / conaffinity 2, like the feet: they hit the
+  floor and the terrain boxes, not each other). Everything else - solver,
+  foot contact parameters, the *_floor_found sensors - stays identical to the
+  feet-only model the policy was trained with. More geom pairs are allowed
+  per collision function, so the feet never lose contacts to the legs."""
+  txt = (ROOT_PATH / "xmls" / "go2_mjx_feetonly.xml").read_text()
+  old = '<default class="collision">\n        <geom group="3"/>'
+  assert old in txt, "unexpected go2_mjx_feetonly.xml"
+  txt = txt.replace(old, '<default class="collision">\n        <geom group="3" contype="1" conaffinity="2"/>')
+  txt = txt.replace('<numeric data="25" name="max_geom_pairs"/>', '<numeric data="60" name="max_geom_pairs"/>')
+  return _write_if_changed(FULL_COLLISIONS_ROBOT_XML, txt)
 
 
 def full_collisions_stairs_xml() -> epath.Path:
-  """Make (once) the full-collision copy of the stairs scene. The robot model
-  go2_mjx.xml has the same bodies and geoms as go2_mjx_feetonly.xml, only the
-  collision flags differ, so BODY_ID_OFFSET / GEOM_ID_OFFSET stay valid."""
-  txt = FEET_ONLY_FLAT_STAIRS_XML.read_text().replace("go2_mjx_feetonly.xml", "go2_mjx.xml")
-  if not FULL_COLLISIONS_STAIRS_XML.exists() or FULL_COLLISIONS_STAIRS_XML.read_text() != txt:
-    FULL_COLLISIONS_STAIRS_XML.write_text(txt)
-  return FULL_COLLISIONS_STAIRS_XML
+  """The stairs scene with the full-collision robot. Same bodies and geoms as
+  the feet-only one, so BODY_ID_OFFSET / GEOM_ID_OFFSET stay valid."""
+  full_collisions_robot_xml()
+  txt = FEET_ONLY_FLAT_STAIRS_XML.read_text().replace("go2_mjx_feetonly.xml", "go2_mjx_fullcol.xml")
+  return _write_if_changed(FULL_COLLISIONS_STAIRS_XML, txt)
 
 
 def task_to_xml(task_name: str) -> epath.Path:
