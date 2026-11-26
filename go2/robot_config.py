@@ -15,12 +15,29 @@ HUGE_STAIRS_XML = ROOT_PATH / "xmls" / "huge_stairs.xml"
 FEET_ONLY_ROUGH_TERRAIN_XML = ROOT_PATH / "xmls" / "scene_mjx_feetonly_rough_terrain.xml"
 FULL_FLAT_TERRAIN_XML = ROOT_PATH / "xmls" / "scene_mjx.xml"
 FULL_COLLISIONS_FLAT_TERRAIN_XML = ROOT_PATH / "xmls" / "scene_mjx_fullcollisions_flat_terrain.xml"
+# Stairs scene with the FULL collision model (body, thighs, calves collide too).
+# Training on the feet-only scene let the level policy rest its calves/knees on
+# step edges, which a real robot (and --full-collision tests) cannot do.
+FULL_COLLISIONS_STAIRS_XML = ROOT_PATH / "xmls" / "terrain_scene_mjx_fullcol.xml"
+
+
+def full_collisions_stairs_xml() -> epath.Path:
+  """Make (once) the full-collision copy of the stairs scene. The robot model
+  go2_mjx.xml has the same bodies and geoms as go2_mjx_feetonly.xml, only the
+  collision flags differ, so BODY_ID_OFFSET / GEOM_ID_OFFSET stay valid."""
+  txt = FEET_ONLY_FLAT_STAIRS_XML.read_text().replace("go2_mjx_feetonly.xml", "go2_mjx.xml")
+  if not FULL_COLLISIONS_STAIRS_XML.exists() or FULL_COLLISIONS_STAIRS_XML.read_text() != txt:
+    FULL_COLLISIONS_STAIRS_XML.write_text(txt)
+  return FULL_COLLISIONS_STAIRS_XML
 
 
 def task_to_xml(task_name: str) -> epath.Path:
+    if task_name == "stairs_full":
+        full_collisions_stairs_xml()
     return {
         "flat_terrain": FEET_ONLY_FLAT_TERRAIN_XML,
         "stairs": FEET_ONLY_FLAT_STAIRS_XML,
+        "stairs_full": FULL_COLLISIONS_STAIRS_XML,
         "test_stairs": TEST_STAIRS_XML,
         "rough_terrain": FEET_ONLY_ROUGH_TERRAIN_XML,
         "huge_stairs": HUGE_STAIRS_XML,

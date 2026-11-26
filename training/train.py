@@ -207,7 +207,7 @@ def run_training(args,progress_fn):
 
 
   ppo_params=rl_config
-  if task_name=="stairs":
+  if task_name in ("stairs", "stairs_full"):
     matrix=jnp.load(args.terrain_file)
     randomization=functools.partial(
         domain_randomize,
@@ -305,7 +305,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train PPO with MuJoCo Playground")
     parser.add_argument('--robot', type=str, default='go2', help='Robot name: go2 or anymal')
     parser.add_argument('--method', type=str, default='pgtt', help='pgtt, baseline, wild, ablation_phase, ablation_contact')
-    parser.add_argument('--task_name', type=str, default='stairs', help='Task name: stairs or flat_terrain')
+    parser.add_argument('--task_name', type=str, default='stairs', help='Task name: stairs, stairs_full (full collision model) or flat_terrain')
     parser.add_argument('--terrain_file', type=str, default='terrains/level04.npy', help='Path to terrain file')
     parser.add_argument('--checkpoint_folder', type=str, default=None, help='Checkpoint folder to restore from')
     parser.add_argument('--num_envs', type=int, default=None, help='Number of parallel environments (default: from robot config)')
