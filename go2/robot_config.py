@@ -40,6 +40,11 @@ def full_collisions_robot_xml() -> epath.Path:
   assert old in txt, "unexpected go2_mjx_feetonly.xml"
   txt = txt.replace(old, '<default class="collision">\n        <geom group="3" contype="1" conaffinity="2"/>')
   txt = txt.replace('<numeric data="25" name="max_geom_pairs"/>', '<numeric data="60" name="max_geom_pairs"/>')
+  # MJX keeps at most max_contact_points contacts IN TOTAL per contact type
+  # (all condim-1 contacts: feet, legs, body vs floor and boxes), choosing the
+  # deepest ones. 4 was exactly one per foot; with the legs colliding a knee on
+  # a step edge stole a foot's contact, the foot sank and the robot "crawled".
+  txt = txt.replace('<numeric data="4" name="max_contact_points"/>', '<numeric data="16" name="max_contact_points"/>')
   return _write_if_changed(FULL_COLLISIONS_ROBOT_XML, txt)
 
 
