@@ -244,6 +244,12 @@ def load_terrain(m, path, env):
             m.body_pos[b], m.body_quat[b], m.geom_size[g] = [200.0 + i, 200.0, -5.0], [1, 0, 0, 0], [0.05, 0.05, 0.05]
         m.geom_rbound[g] = float(np.linalg.norm(m.geom_size[g]))
         m.geom_aabb[g] = np.r_[0.0, 0.0, 0.0, m.geom_size[g]]
+        # The body's bounding-volume tree (used by MuJoCo's midphase when the
+        # other body has several collision geoms, e.g. the full-collision legs)
+        # was built for the placeholder box: update it too, or contacts with
+        # the resized box are silently missed.
+        if m.body_bvhnum[b] == 1:
+            m.bvh_aabb[m.body_bvhadr[b]] = np.r_[m.geom_pos[g], m.geom_size[g]]
     print(f"terrain {path} #{env}: {len(rows)} boxes, step {100 * 2 * rows[:, 9].min():.1f} cm, "
           f"highest {np.max(rows[:, 2] + rows[:, 9]):.2f} m")
 
