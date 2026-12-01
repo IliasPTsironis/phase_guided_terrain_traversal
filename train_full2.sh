@@ -10,7 +10,7 @@ export PYTHONUNBUFFERED=1
 STEPS="${STEPS:-200_000_000}"
 LR="${LR:-1e-4}"
 read -ra LEVELS <<< "${LEVELS:-nature07 nature10}"
-METHOD="${METHOD:-level_climb}"       # level_full: + minimum trunk height
+METHOD="${METHOD:-level_climb}"       # level_full: + minimum trunk height, level_fast: faster commands
 PREFIX="${PREFIX:-go2_full2}"
 prev="${FROM:?set FROM=<checkpoint name>, e.g. FROM=go2_full_nature07_run0}"
 for level in "${LEVELS[@]}"; do

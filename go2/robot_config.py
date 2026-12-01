@@ -313,6 +313,22 @@ def level_climb_config() -> config_dict.ConfigDict:
     return cfg
 
 
+def level_fast_config() -> config_dict.ConfigDict:
+    """level_climb with somewhat faster commands (01/12/2026), towards the
+    estimated speed "sweet spot" (vx ~0.5-0.6, vy ~0.3, wz ~0.8): forward
+    +-0.5 m/s (was 0.4), sideways +-0.3 (was 0.25), turning +-0.7 rad/s (was 0.6).
+    The gait frequency during training is narrowed from [1, 3] Hz to
+    [1.75, 2.5] Hz around the 2 Hz of the real robot: at 1 Hz a 0.5 m/s
+    command needs 0.5 m steps on terrain cells of 0.35 m (impossible), at
+    3 Hz every swing lasts only 0.17 s. Train it with --task_name stairs_full
+    (full collision model) from the climb policy."""
+    cfg = level_climb_config()
+    cfg.command_config.u_max = [0.5, 0.3, 0.7]
+    cfg.command_config.u_min = [-0.5, -0.3, -0.7]
+    cfg.gait_freq_train = [1.75, 2.5]
+    return cfg
+
+
 def level_full_config() -> config_dict.ConfigDict:
     """level_climb for the full collision model (26/11/2026). Trained with
     body, thighs and calves colliding, the policy kept the back level by

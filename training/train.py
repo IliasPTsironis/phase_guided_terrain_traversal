@@ -140,7 +140,7 @@ def run_training(args,progress_fn):
 
   env_name = robot_cfg.ROBOT_NAME
 
-  if args.method in ("pgtt", "level", "level_climb", "level_full", "ablation_phase", "ablation_contact"):
+  if args.method in ("pgtt", "level", "level_climb", "level_full", "level_fast", "ablation_phase", "ablation_contact"):
     from robots.joystick_pgtt import Joystick
   elif args.method=="baseline":
     from robots.joystick import Joystick
@@ -159,6 +159,8 @@ def run_training(args,progress_fn):
     env_cfg=robot_cfg.level_climb_config()
   elif args.method=="level_full":
     env_cfg=robot_cfg.level_full_config()
+  elif args.method=="level_fast":
+    env_cfg=robot_cfg.level_fast_config()
   elif args.method=="baseline":
     env_cfg=robot_cfg.baseline_config()
   elif args.method=="wild":
@@ -168,8 +170,8 @@ def run_training(args,progress_fn):
   elif args.method=="ablation_contact":
     env_cfg=robot_cfg.ablation_contact_only_config()
 
-  if args.method in ("level", "level_climb", "level_full"):
-      pass  # slow command range from level_config()
+  if args.method in ("level", "level_climb", "level_full", "level_fast"):
+      pass  # command range from the level configs
   elif args.eval_flag:
       env_cfg.command_config.u_max=[0.7,0.7,0.7]
       env_cfg.command_config.u_min=[-0.7,-0.7,-0.7]
@@ -178,7 +180,10 @@ def run_training(args,progress_fn):
       env_cfg.command_config.u_max=[1.0,1.0,1.0]
       env_cfg.command_config.u_min=[-1.0,-1.0,-1.0]
 
-  env_cfg.gait_freq=robot_cfg.TRAINING_DEFAULTS["gait_freq_override"]
+  # level_fast trains with its own, narrower gait frequency range
+  env_cfg.gait_freq=env_cfg.get("gait_freq_train", robot_cfg.TRAINING_DEFAULTS["gait_freq_override"])
+  print("command range", list(env_cfg.command_config.u_min), list(env_cfg.command_config.u_max),
+        "gait freq", list(env_cfg.gait_freq))
   env = registry.load(env_name,config=env_cfg)
   print(env.mjx_model.nbody)
   print(env.action_size)

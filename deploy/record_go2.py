@@ -308,6 +308,9 @@ def main():
     ap.add_argument("--terrain", default=None,
                     help="terrain .npy (terrain/nature_terrain.py) instead of the pyramids of the test scene")
     ap.add_argument("--terrain-env", type=int, default=0, help="which terrain of the .npy")
+    ap.add_argument("--commands", choices=["level", "level_fast"], default="level",
+                    help="command range of the policy: level (+-0.4/0.25/0.6) or level_fast "
+                         "(+-0.5/0.3/0.7); sets the turning limit and the range check of --speed")
     ap.add_argument("--full-collision", action="store_true",
                     help="body and legs collide too (training uses a feet-only model)")
     args = ap.parse_args()
@@ -316,7 +319,8 @@ def main():
 
     consts = robots.get_robot_config(args.robot)
     cfg = consts.default_config()
-    lvl = consts.level_config() if hasattr(consts, "level_config") else cfg
+    lvl = getattr(consts, f"{args.commands}_config")() if hasattr(consts, f"{args.commands}_config") else cfg
+    print(f"commands {args.commands}: u_max {list(lvl.command_config.u_max)}")
     u_min, u_max = list(lvl.command_config.u_min), list(lvl.command_config.u_max)
     gait_freq = args.freq or consts.DEPLOY_DEFAULTS["gait_freq"]
     sensor = partial(_raw_sensor, dist_x=consts.dist_x, dist_y=consts.dist_y,
