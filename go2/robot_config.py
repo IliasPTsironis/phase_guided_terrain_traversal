@@ -329,6 +329,16 @@ def level_fast_config() -> config_dict.ConfigDict:
     return cfg
 
 
+def level_freeze_config() -> config_dict.ConfigDict:
+    """level_fast + frozen stance reference (01/12/2026). Train feet-only
+    (TASK=stairs) from go2_fastf. Aimed at the falls when stepping DOWN at
+    0.5 m/s: the stance targets no longer jump when a swinging foot passes
+    over a step edge (see _stance_offset in robots/joystick_base.py)."""
+    cfg = level_fast_config()
+    cfg.reward_config.freeze_stance_ref = True
+    return cfg
+
+
 def level_full_config() -> config_dict.ConfigDict:
     """level_climb for the full collision model (26/11/2026). Trained with
     body, thighs and calves colliding, the policy kept the back level by

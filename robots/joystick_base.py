@@ -131,6 +131,8 @@ class Joystick_Base(robot_base.RobotEnv):
         "heightscan":heightscan,
         "H_min":0.*jp.ones(4),
         "stance_offset":jp.zeros(4),
+        # ground height under each foot at its last stance (freeze_stance_ref)
+        "ground_ref":self._feet_ground(data),
         "motor_targets":0.*jp.ones(12),
         "qpos_error_history": qpos_error_history,
         "qvel_history": qvel_history,
@@ -199,7 +201,7 @@ class Joystick_Base(robot_base.RobotEnv):
     state.info["heightscan"]=heightscan
     state.info["H_max"]=H_max_value-H_min_value
     state.info["H_min"]=H_min_value
-    state.info["stance_offset"]=self._stance_offset(data)
+    state.info["stance_offset"], state.info["ground_ref"] = self._stance_offset(data, state.info)
 
     obs = self._get_obs(data, state.info)
     # Guard against a numerically exploded simulation (seen with the full
@@ -421,13 +423,8 @@ class Joystick_Base(robot_base.RobotEnv):
   def _level_body(self) -> bool:
     return bool(self._config.get("level_body", False))
 
-  def _stance_offset(self, data: mjx.Data) -> jax.Array:
-    """Per-leg stance offset (m): ground height under each foot minus the mean.
-
-    Positive for a foot standing on higher ground. With a horizontal body that
-    foot must be closer to the body, so its stance target is raised by this
-    amount. Returns zeros when level_body is off (original PGTT behaviour).
-    """
+  def _feet_ground(self, data: mjx.Data) -> jax.Array:
+    """Ground height (world z) right under each foot (zeros without level_body)."""
     if not self._level_body():
       return jp.zeros(4)
     feet_xy = data.site_xpos[self._feet_site_id][:, :2]
@@ -436,10 +433,41 @@ class Joystick_Base(robot_base.RobotEnv):
     hits = jax.vmap(_raycast_sensor, in_axes=(None, None, 0))(
         self.mjx_model, data, origins
     )
-    ground = hits[:, 2]
-    offset = ground - jp.mean(ground)
+    return hits[:, 2]
+
+  def _stance_offset(self, data: mjx.Data, info: dict[str, Any]):
+    """Per-leg stance offset (m): ground height under each foot minus the mean.
+
+    Positive for a foot standing on higher ground. With a horizontal body that
+    foot must be closer to the body, so its stance target is raised by this
+    amount. Returns (offset, ground_ref); zeros when level_body is off
+    (original PGTT behaviour).
+
+    freeze_stance_ref (01/12/2026): without it the ground is read under every
+    foot at every step, so when a SWINGING foot passes over a step edge the
+    mean jumps by ~1/4 of the step and the targets of the three STANCE feet
+    jump with it, although nothing changed under them. With it:
+      - the mean uses, for each foot, the ground at its last stance
+        (frozen while the foot swings, updated when it is in stance again);
+      - a stance foot or a foot in the first half of its swing (lifting off)
+        keeps the level it stands / stood on;
+      - a foot in the second half of its swing (coming down) aims at the
+        ground under it now, i.e. where it is about to land.
+    So the stance targets only change when the support really changes.
+    """
+    ground_ref = info["ground_ref"]
+    if not self._level_body():
+      return jp.zeros(4), ground_ref
+    ground = self._feet_ground(data)
     lim = self._config.reward_config.max_stance_offset
-    return jp.clip(offset, -lim, lim)
+    if not self._config.reward_config.get("freeze_stance_ref", False):
+      return jp.clip(ground - jp.mean(ground), -lim, lim), ground
+    phase = info["phase"]
+    stance = phase < 2 * jp.pi * gait.p_stance
+    landing = phase >= jp.pi * (1 + gait.p_stance)   # second half of the swing
+    ground_ref = jp.where(stance, ground, ground_ref)
+    target = jp.where(landing, ground, ground_ref)
+    return jp.clip(target - jp.mean(ground_ref), -lim, lim), ground_ref
 
   def _stance_target(self, info: dict[str, Any]) -> jax.Array:
     # Desired foot z in the body frame during stance, one value per leg.
