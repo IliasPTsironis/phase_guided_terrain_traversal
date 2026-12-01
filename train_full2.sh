@@ -12,12 +12,13 @@ LR="${LR:-1e-4}"
 read -ra LEVELS <<< "${LEVELS:-nature07 nature10}"
 METHOD="${METHOD:-level_climb}"       # level_full: + minimum trunk height, level_fast: faster commands
 PREFIX="${PREFIX:-go2_full2}"
+TASK="${TASK:-stairs_full}"               # stairs_full: full collision model, stairs: feet only
 prev="${FROM:?set FROM=<checkpoint name>, e.g. FROM=go2_full_nature07_run0}"
 for level in "${LEVELS[@]}"; do
     name="${PREFIX}_${level}_run0"
-    echo "=== $name from $prev  lr $LR  ($(date)) ==="
+    echo "=== $name from $prev  $METHOD  $TASK  lr $LR  ($(date)) ==="
     rm -rf "checks_stairs/checkpoint_${name}"
-    python3 -m training.train --robot go2 --method "$METHOD" --task_name stairs_full \
+    python3 -m training.train --robot go2 --method "$METHOD" --task_name "$TASK" \
         --num_envs 4096 --batch_size 1024 --num_minibatches 32 --index "$name" --learning_rate "$LR" \
         --terrain_file "terrains/${level}.npy" --num_timesteps "$STEPS" \
         --checkpoint_folder "checks_stairs/checkpoint_${prev}" 2>&1 | tee "logs_${name}.txt" || exit 1
