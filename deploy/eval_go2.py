@@ -59,7 +59,9 @@ def run_one(job, a, logdir):
         cmd += ["--wz-max", str(wz)]
     env = dict(os.environ, JAX_PLATFORMS="cpu", CUDA_VISIBLE_DEVICES="")
     r = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
-    log.write_text(r.stdout + "\n" + r.stderr[-3000:])
+    log.write_text(r.stdout + f"\nexit code {r.returncode}"
+                   + (" (killed: out of memory?)" if r.returncode in (-9, 137) else "")
+                   + "\n" + r.stderr[-3000:])
     return job, parse(r.stdout)
 
 
@@ -96,7 +98,8 @@ def main():
     ap.add_argument("--time", type=float, default=150.0)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--commands", default="level_fast")
-    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    ap.add_argument("--workers", type=int, default=min(6, max(1, (os.cpu_count() or 2) - 2)),
+                    help="runs in parallel (each needs ~1-2 GB of RAM)")
     ap.add_argument("--plot", action="store_true", help="tilt / falls / progress against speed")
     ap.add_argument("--name", default="summary",
                     help="name of the summary files (several evaluations can share one --tag "
@@ -116,6 +119,16 @@ def main():
                   f"w={job[3]} terrain {job[4]}: {mark}", flush=True)
 
     bad = [j for j, r in res.items() if r is None]
+    if bad:
+        # Usually killed for lack of memory while many runs were in parallel:
+        # run them again one at a time.
+        print(f"{len(bad)} runs without results: running them again one at a time")
+        for j in bad:
+            job, r = run_one(j, a, logdir)
+            res[job] = r
+            print(f"  {job[0]} v={job[1]} m={job[2]} w={job[3]} terrain {job[4]}: "
+                  f"{'FELL' if r and r['fell'] else ('??' if r is None else 'ok')}", flush=True)
+        bad = [j for j, r in res.items() if r is None]
     if bad:
         print(f"WARNING: {len(bad)} runs without results (see their logs), e.g. {bad[0]}")
     table = []
