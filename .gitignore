@@ -10,3 +10,4 @@ my_bag
 plotting
 .vscode
 Dockerfile.train
+evals/

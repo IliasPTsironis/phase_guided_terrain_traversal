@@ -311,6 +311,11 @@ def main():
     ap.add_argument("--commands", choices=["level", "level_fast"], default="level",
                     help="command range of the policy: level (+-0.4/0.25/0.6) or level_fast "
                          "(+-0.5/0.3/0.7); sets the turning limit and the range check of --speed")
+    ap.add_argument("--wz-max", type=float, default=None,
+                    help="turning-rate limit of the route (rad/s); default: from --commands")
+    ap.add_argument("--extra-mass", type=float, default=0.0,
+                    help="payload on the back (kg): landing pad + drone, added to the trunk "
+                         "7 cm above its centre of mass")
     ap.add_argument("--full-collision", action="store_true",
                     help="body and legs collide too (training uses a feet-only model)")
     args = ap.parse_args()
@@ -322,6 +327,9 @@ def main():
     lvl = getattr(consts, f"{args.commands}_config")() if hasattr(consts, f"{args.commands}_config") else cfg
     print(f"commands {args.commands}: u_max {list(lvl.command_config.u_max)}")
     u_min, u_max = list(lvl.command_config.u_min), list(lvl.command_config.u_max)
+    if args.wz_max is not None:   # tighter turning limit for the routes
+        u_min[2], u_max[2] = -args.wz_max, args.wz_max
+        print(f"turning limit {args.wz_max} rad/s")
     gait_freq = args.freq or consts.DEPLOY_DEFAULTS["gait_freq"]
     sensor = partial(_raw_sensor, dist_x=consts.dist_x, dist_y=consts.dist_y,
                      num_heightscans=consts.num_heightscans, num_widthscans=consts.num_widthscans)
@@ -334,10 +342,24 @@ def main():
         full = consts.full_collisions_robot_xml().name if hasattr(consts, "full_collisions_robot_xml") else "go2_mjx.xml"
         txt = xml.read_text().replace("go2_mjx_feetonly.xml", full)
         xml = xml.parent / "_terrain_test_fullcol.xml"
-        xml.write_text(txt)
+        if not xml.exists() or xml.read_text() != txt:   # parallel runs: write only if needed
+            xml.write_text(txt)
     m = mujoco.MjModel.from_xml_path(xml.as_posix(), assets=robot_base.get_assets(consts))
     if args.terrain:
         load_terrain(m, args.terrain, args.terrain_env)
+    if args.extra_mass > 0:
+        # Payload as a point mass 7 cm above the trunk's centre of mass (top of
+        # the back): new mass, shifted centre of mass and parallel-axis inertia.
+        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "base")
+        m0, x = float(m.body_mass[b]), float(args.extra_mass)
+        p_pay = m.body_ipos[b] + np.array([0.0, 0.0, 0.07])
+        com = (m0 * m.body_ipos[b] + x * p_pay) / (m0 + x)
+        d0, d1 = m.body_ipos[b] - com, p_pay - com
+        add = lambda mass, d: mass * np.array([d[1]**2 + d[2]**2, d[0]**2 + d[2]**2, d[0]**2 + d[1]**2])
+        m.body_inertia[b] = m.body_inertia[b] + add(m0, d0) + add(x, d1)
+        m.body_ipos[b] = com
+        m.body_mass[b] = m0 + x
+        print(f"payload: +{x:.2f} kg on the back (trunk {m0:.2f} -> {m0 + x:.2f} kg)")
     if args.step_height and not args.terrain:
         # Every box of the test terrain stands on the floor; its height is a whole
         # number of steps. Scale all of them so one step = --step-height.
