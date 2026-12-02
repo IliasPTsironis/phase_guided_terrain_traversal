@@ -460,14 +460,18 @@ class Joystick_Base(robot_base.RobotEnv):
       return jp.zeros(4), ground_ref
     ground = self._feet_ground(data)
     lim = self._config.reward_config.max_stance_offset
+    # stance_offset_scale < 1 (level_band): the stance targets ask for a back
+    # that follows the terrain by (1 - scale), e.g. 0.7 -> ~4 deg on a 10 cm
+    # step under the 0.39 m wheelbase (fully terrain-following: ~14.5 deg).
+    k = self._config.reward_config.get("stance_offset_scale", 1.0)
     if not self._config.reward_config.get("freeze_stance_ref", False):
-      return jp.clip(ground - jp.mean(ground), -lim, lim), ground
+      return jp.clip(k * (ground - jp.mean(ground)), -lim, lim), ground
     phase = info["phase"]
     stance = phase < 2 * jp.pi * gait.p_stance
     landing = phase >= jp.pi * (1 + gait.p_stance)   # second half of the swing
     ground_ref = jp.where(stance, ground, ground_ref)
     target = jp.where(landing, ground, ground_ref)
-    return jp.clip(target - jp.mean(ground_ref), -lim, lim), ground_ref
+    return jp.clip(k * (target - jp.mean(ground_ref)), -lim, lim), ground_ref
 
   def _stance_target(self, info: dict[str, Any]) -> jax.Array:
     # Desired foot z in the body frame during stance, one value per leg.
@@ -484,8 +488,12 @@ class Joystick_Base(robot_base.RobotEnv):
 
   def _reward_level(self, torso_zaxis: jax.Array) -> jax.Array:
     # 1 when the back is horizontal, decays with sin^2(tilt).
+    # level_band_deg (level_band): full reward anywhere inside +-band, decay
+    # only for the tilt beyond it (the drone needs < 10 deg, not 0 deg).
     tilt_sq = jp.sum(jp.square(torso_zaxis[:2]))
-    return jp.exp(-tilt_sq / self._config.reward_config.get("level_sigma", 0.01))
+    band = jp.sin(jp.deg2rad(self._config.reward_config.get("level_band_deg", 0.0))) ** 2
+    excess = jp.maximum(tilt_sq - band, 0.0)
+    return jp.exp(-excess / self._config.reward_config.get("level_sigma", 0.01))
 
   def _level_track_gate(self, command: jax.Array, local_vel: jax.Array) -> jax.Array:
     # 1 when the xy command is tracked, -> 0 when the robot ignores it.

@@ -339,6 +339,25 @@ def level_freeze_config() -> config_dict.ConfigDict:
     return cfg
 
 
+def level_band_config() -> config_dict.ConfigDict:
+    """level_fast with a tolerance band for the back (02/12/2026).
+
+    Evaluation 02/12 (28 terrains, 150 s, 0.4 m/s, full collision): Ntagkas's
+    pgtt policy falls 0.03 /min with 9 % of the time above 10 deg; fastf falls
+    0.13 /min with 0.03 % above 10 deg. Keeping the back at exactly 0 deg on
+    the way down narrows the support and costs stability, while the drone only
+    needs < 10 deg. Both terms that ask for 0 deg are relaxed together:
+      - level reward: full inside +-4 deg, decays only beyond it;
+      - stance targets: 70 % of the level-back leg-length difference, i.e. the
+        legs ask for ~4 deg on a 10 cm step instead of 0 deg.
+    The tilt_limit penalty above 10 deg is unchanged. Train feet-only
+    (TASK=stairs) from go2_fastf."""
+    cfg = level_fast_config()
+    cfg.reward_config.level_band_deg = 4.0
+    cfg.reward_config.stance_offset_scale = 0.7
+    return cfg
+
+
 def level_full_config() -> config_dict.ConfigDict:
     """level_climb for the full collision model (26/11/2026). Trained with
     body, thighs and calves colliding, the policy kept the back level by
