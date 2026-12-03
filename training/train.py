@@ -116,6 +116,7 @@ def progress_training(num_steps, metrics,env_cfg):
   angvels.append(ang_tracking_per)
   print("Lin vel",vel_tracking_per,)
   print("ang vel",ang_tracking_per)
+  print("episode length (steps, 1000 = no fall)",average_steps)
   if "eval/episode_tilt_deg" in metrics:
     print("mean tilt (deg)",metrics["eval/episode_tilt_deg"]/average_steps)
   if "eval/episode_over_10deg" in metrics:
@@ -140,7 +141,7 @@ def run_training(args,progress_fn):
 
   env_name = robot_cfg.ROBOT_NAME
 
-  if args.method in ("pgtt", "level", "level_climb", "level_full", "level_fast", "level_freeze", "level_band", "ablation_phase", "ablation_contact"):
+  if args.method in ("pgtt", "level", "level_climb", "level_full", "level_fast", "level_freeze", "level_band", "level_safe", "level_safe_push", "ablation_phase", "ablation_contact"):
     from robots.joystick_pgtt import Joystick
   elif args.method=="baseline":
     from robots.joystick import Joystick
@@ -165,6 +166,10 @@ def run_training(args,progress_fn):
     env_cfg=robot_cfg.level_freeze_config()
   elif args.method=="level_band":
     env_cfg=robot_cfg.level_band_config()
+  elif args.method=="level_safe":
+    env_cfg=robot_cfg.level_safe_config()
+  elif args.method=="level_safe_push":
+    env_cfg=robot_cfg.level_safe_push_config()
   elif args.method=="baseline":
     env_cfg=robot_cfg.baseline_config()
   elif args.method=="wild":
@@ -174,7 +179,7 @@ def run_training(args,progress_fn):
   elif args.method=="ablation_contact":
     env_cfg=robot_cfg.ablation_contact_only_config()
 
-  if args.method in ("level", "level_climb", "level_full", "level_fast", "level_freeze", "level_band"):
+  if args.method in ("level", "level_climb", "level_full", "level_fast", "level_freeze", "level_band", "level_safe", "level_safe_push"):
       pass  # command range from the level configs
   elif args.eval_flag:
       env_cfg.command_config.u_max=[0.7,0.7,0.7]

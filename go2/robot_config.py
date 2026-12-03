@@ -358,6 +358,39 @@ def level_band_config() -> config_dict.ConfigDict:
     return cfg
 
 
+def level_safe_config() -> config_dict.ConfigDict:
+    """level_fast + a real cost for falling (03/12/2026).
+
+    Evaluation 02/12: fastf falls 0.13 /min, Ntagkas's pgtt 0.03 /min. In this
+    code a fall is barely punished: the step reward is clipped at 0, the
+    termination term is -1 x dt inside that clip, episodes end only when the
+    robot is upside down, and with discount 0.97 the lost future reward is
+    ~0.7 s worth. With the tilt_limit penalty, a 15 deg tilt already gives the
+    same 0 reward as lying on the side, so the policy has no reason to prefer
+    "almost fell" over "fell". Here:
+      - an episode ends at 50 deg tilt (clearly falling);
+      - that end costs fall_penalty = 5 outside the clip (about 2-3x the
+        discounted value of walking on).
+    Train feet-only (TASK=stairs) from go2_fastf."""
+    cfg = level_fast_config()
+    cfg.reward_config.fall_tilt_deg = 50.0
+    cfg.reward_config.fall_penalty = 5.0
+    return cfg
+
+
+def level_safe_push_config() -> config_dict.ConfigDict:
+    """level_safe + gentle random pushes on the trunk (03/12/2026): robustness
+    to disturbances (a slipping foot, the drone landing, a bump in the lab).
+    0.1-0.5 m/s velocity change spread over 0.2-0.5 s, every 2-6 s (Ntagkas's
+    defaults, 0.5-2 m/s every 0.2-2 s, are much stronger and off)."""
+    cfg = level_safe_config()
+    cfg.pert_config.enable = True
+    cfg.pert_config.velocity_kick = [0.1, 0.5]
+    cfg.pert_config.kick_durations = [0.2, 0.5]
+    cfg.pert_config.kick_wait_times = [2.0, 6.0]
+    return cfg
+
+
 def level_full_config() -> config_dict.ConfigDict:
     """level_climb for the full collision model (26/11/2026). Trained with
     body, thighs and calves colliding, the policy kept the back level by

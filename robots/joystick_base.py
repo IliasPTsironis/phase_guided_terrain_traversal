@@ -220,6 +220,10 @@ class Joystick_Base(robot_base.RobotEnv):
         if k in self._config.reward_config.scales
     }
     reward = jp.nan_to_num(jp.clip(sum(rewards.values()) * self.dt, 0.0, 10000.0))
+    # level_safe: an explicit fall penalty OUTSIDE the clip at 0 above. Inside
+    # it a fall costs at most the step's own small reward; with discount 0.97
+    # (horizon ~0.7 s) the lost future reward alone is a weak deterrent.
+    reward = reward - self._config.reward_config.get("fall_penalty", 0.0) * done
 
     state.info["last_last_act"] = state.info["last_act"]
     state.info["last_act"] = action
@@ -254,6 +258,12 @@ class Joystick_Base(robot_base.RobotEnv):
 
   def _get_termination(self, data: mjx.Data) -> jax.Array:
     fall_termination = self.get_upvector(data)[-1] < 0.0
+    # level_safe: end the episode as soon as the robot is clearly falling
+    # (tilt above fall_tilt_deg) instead of only when upside down, so that the
+    # fall penalty is tied to the moments that led to it.
+    fall_tilt = self._config.reward_config.get("fall_tilt_deg", 0.0)
+    if fall_tilt > 0:
+      fall_termination = fall_termination | (self._tilt_deg(data) > fall_tilt)
     exploded = (jp.any(~jp.isfinite(data.qpos)) | jp.any(~jp.isfinite(data.qvel))
                 | (jp.max(jp.abs(data.qvel)) > 1e3))
     return fall_termination | exploded
