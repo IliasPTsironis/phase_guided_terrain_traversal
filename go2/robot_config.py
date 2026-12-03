@@ -391,6 +391,37 @@ def level_safe_push_config() -> config_dict.ConfigDict:
     return cfg
 
 
+def level_safe_sigma_config() -> config_dict.ConfigDict:
+    """Ablation 1 (03/12/2026): level_safe with Ntagkas's speed tracking
+    (tracking_sigma 0.25, level_track_sigma 0.1 as in level_config) instead of
+    the strict 0.05 / 0.03 of level_climb. Question: does "insisting" on the
+    commanded speed make the robot push on when it slips at an edge?"""
+    cfg = level_safe_config()
+    cfg.reward_config.tracking_sigma = 0.25
+    cfg.reward_config.level_track_sigma = 0.1
+    return cfg
+
+
+def level_safe_notilt_config() -> config_dict.ConfigDict:
+    """Ablation 2 (03/12/2026): level_safe without the hard tilt penalty above
+    10 deg (tilt_limit 0); the level reward still pulls towards 0 deg.
+    Question: does the -50 penalty block the recovery motions that need a
+    short moment of larger tilt?"""
+    cfg = level_safe_config()
+    cfg.reward_config.scales.tilt_limit = 0.0
+    return cfg
+
+
+def level_safe_nooffset_config() -> config_dict.ConfigDict:
+    """Ablation 3 (03/12/2026): level_safe without the per-leg stance targets
+    (stance_offset_scale 0: the legs get Ntagkas's equal targets); only the
+    level reward asks for a horizontal back. Question: do the unequal leg
+    lengths on the way down narrow the support and cause the falls?"""
+    cfg = level_safe_config()
+    cfg.reward_config.stance_offset_scale = 0.0
+    return cfg
+
+
 def level_full_config() -> config_dict.ConfigDict:
     """level_climb for the full collision model (26/11/2026). Trained with
     body, thighs and calves colliding, the policy kept the back level by
