@@ -422,6 +422,17 @@ def level_safe_nooffset_config() -> config_dict.ConfigDict:
     return cfg
 
 
+def level_safe_sigma_notilt_config() -> config_dict.ConfigDict:
+    """Ablations 1 + 2 together (04/12/2026). Ablation results (56 terrains,
+    0.4 m/s, full collision): falls fastf 23, safe 18, safe_sigma 13,
+    safe_notilt 16, safe_nooffset 22, pgtt 5. The strict speed tracking is the
+    main cost in stability; the stance offsets are not. This combines the two
+    changes that helped: Ntagkas's speed tracking and no hard tilt penalty."""
+    cfg = level_safe_sigma_config()
+    cfg.reward_config.scales.tilt_limit = 0.0
+    return cfg
+
+
 def level_full_config() -> config_dict.ConfigDict:
     """level_climb for the full collision model (26/11/2026). Trained with
     body, thighs and calves colliding, the policy kept the back level by
