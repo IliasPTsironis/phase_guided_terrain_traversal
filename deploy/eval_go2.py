@@ -13,7 +13,7 @@ Examples (from the repository root, with the .venv active):
   python deploy/eval_go2.py --tag final --name speed --policies go2_fastf_nature10_run0 \\
       --speeds 0.3 0.4 0.5 --plot
 """
-import argparse, csv, itertools, os, re, subprocess, sys, time
+import argparse, csv, itertools, os, re, shlex, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -30,6 +30,8 @@ PAT = {
     "stuck": r"stuck \(< 0.05 m/s\) (\d+) %",
     "speed": r"real speed ([\d.]+)",
 }
+OPTIONAL = {"guard_on": r"guard \(\w+\): \d+ triggers, active ([\d.]+) %",
+            "guard_n": r"guard \(\w+\): (\d+) triggers"}
 
 
 def parse(txt):
@@ -40,12 +42,16 @@ def parse(txt):
             return None
         v = g.group(1)
         out[k] = (v == "YES") if k == "fell" else float(v)
+    for k, p in OPTIONAL.items():
+        g = re.search(p, txt)
+        if g:
+            out[k] = float(g.group(1))
     return out
 
 
 def run_one(job, a, logdir):
     pol, v, mass, wz, e = job
-    name = f"{pol}_v{v}_m{mass}_w{wz}_e{e}.txt"
+    name = f"{pol}{'_' + a.label if a.label else ''}_v{v}_m{mass}_w{wz}_e{e}.txt"
     log = logdir / name
     if log.exists() and parse(log.read_text()):
         return job, parse(log.read_text())
@@ -57,6 +63,7 @@ def run_one(job, a, logdir):
         cmd += ["--extra-mass", str(mass)]
     if wz > 0:
         cmd += ["--wz-max", str(wz)]
+    cmd += shlex.split(a.record_args)
     env = dict(os.environ, JAX_PLATFORMS="cpu", CUDA_VISIBLE_DEVICES="")
     r = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
     log.write_text(r.stdout + f"\nexit code {r.returncode}"
@@ -82,6 +89,9 @@ def summarise(rows):
         "above10_%": round(sum(r["above10"] for r in up) / len(up), 2),
         "trunk_m": round(sum(r["trunk"] for r in rows) / n, 3),
         "speed_m_s": round(sum(r["speed"] for r in rows) / n, 3),
+        **({"guard_active_%": round(sum(r["guard_on"] for r in rows) / n, 1),
+            "guard_per_min": round(sum(r["guard_n"] for r in rows) / minutes, 2)}
+           if all("guard_on" in r for r in rows) else {}),
     }
 
 
@@ -101,6 +111,10 @@ def main():
     ap.add_argument("--workers", type=int, default=min(6, max(1, (os.cpu_count() or 2) - 2)),
                     help="runs in parallel (each needs ~1-2 GB of RAM)")
     ap.add_argument("--plot", action="store_true", help="tilt / falls / progress against speed")
+    ap.add_argument("--record-args", default="",
+                    help='extra record_go2.py arguments for every run, e.g. "--guard brake"')
+    ap.add_argument("--label", default="",
+                    help="name for runs with --record-args (kept apart in the logs and the table)")
     ap.add_argument("--name", default="summary",
                     help="name of the summary files (several evaluations can share one --tag "
                          "and reuse each other's runs)")
@@ -136,7 +150,7 @@ def main():
         rows = [res[(pol, v, mass, wz, e)] for e in range(a.terrains) if res.get((pol, v, mass, wz, e))]
         if rows:
             fell_at = [e for e in range(a.terrains) if (res.get((pol, v, mass, wz, e)) or {}).get("fell")]
-            table.append({"policy": pol, "speed": v, "payload_kg": mass, "wz_max": wz or "default",
+            table.append({"policy": pol + (f" [{a.label}]" if a.label else ""), "speed": v, "payload_kg": mass, "wz_max": wz or "default",
                           **summarise(rows), "fell_on": " ".join(map(str, fell_at))})
     keys = list(table[0].keys())
     with open(logdir / f"{a.name}.csv", "w", newline="") as f:

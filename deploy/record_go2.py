@@ -316,6 +316,15 @@ def main():
     ap.add_argument("--extra-mass", type=float, default=0.0,
                     help="payload on the back (kg): landing pad + drone, added to the trunk "
                          "7 cm above its centre of mass")
+    ap.add_argument("--guard", choices=["none", "brake", "slow"], default="none",
+                    help="safety supervisor around the policy (works on the real robot too: "
+                         "IMU only): when the back tilts more than --guard-tilt or the trunk "
+                         "rolls/pitches faster than --guard-rate, the command is set to 0 (brake) "
+                         "or scaled by --guard-scale (slow) for --guard-hold seconds")
+    ap.add_argument("--guard-tilt", type=float, default=10.0, help="deg")
+    ap.add_argument("--guard-rate", type=float, default=99.0, help="rad/s, |roll rate, pitch rate| (off by default: the gait itself reaches 1.5-2)")
+    ap.add_argument("--guard-hold", type=float, default=1.0, help="s")
+    ap.add_argument("--guard-scale", type=float, default=0.3, help="command scale for --guard slow")
     ap.add_argument("--full-collision", action="store_true",
                     help="body and legs collide too (training uses a feet-only model)")
     args = ap.parse_args()
@@ -420,12 +429,27 @@ def main():
     log = {k: [] for k in ("t", "qpos", "vel", "cmd", "tilt", "ground")}
     cmd = np.array([args.vx, 0.0, 0.0])
     fell, k, t_vid = False, 0, 0.0
+    guard_until, guard_n, guard_steps, n_ctrl = -1.0, 0, 0, 0
+    cmd_base = cmd.copy()
     while d.time < t_end:
         if k % n_sub == 0:
             R = d.site_xmat[imu].reshape(3, 3)
             yaw = np.arctan2(R[1, 0], R[0, 0])
             if cmd_fn is not None:
-                cmd = cmd_fn(d.time, d.qpos[:3], yaw)
+                cmd_base = cmd_fn(d.time, d.qpos[:3], yaw)
+            cmd = np.array(cmd_base, dtype=float).copy()
+            if args.guard != "none":
+                # Safety supervisor: IMU only (gravity direction + gyro).
+                tilt_now = float(np.rad2deg(np.arccos(np.clip(R[2, 2], -1, 1))))
+                rate = float(np.linalg.norm(d.sensor("gyro").data[:2]))
+                if (tilt_now > args.guard_tilt or rate > args.guard_rate) and d.time > 2.0:
+                    if d.time >= guard_until:
+                        guard_n += 1
+                    guard_until = d.time + args.guard_hold
+                if d.time < guard_until:
+                    cmd = cmd * (0.0 if args.guard == "brake" else args.guard_scale)
+                    guard_steps += 1
+            n_ctrl += 1
             phase = np.fmod(phase + 2 * np.pi * gait_freq * cfg.ctrl_dt, 2 * np.pi)
             z = sensor(m, d, d.qpos[:3], yaw)[..., 2].ravel()
             obs = np.hstack([d.sensor("gyro").data, R.T @ np.array([0, 0, -1.0]), d.qpos[7:] - default_pose,
@@ -465,6 +489,8 @@ def main():
     print(f"  back tilt: mean {tilt.mean():.1f} deg, max {tilt.max():.1f} deg, "
           f"above 10 deg {100 * np.mean(tilt > 10):.1f} % of the time")
     print(f"  fell: {'YES' if fell else 'no'}")
+    if args.guard != "none":
+        print(f"  guard ({args.guard}): {guard_n} triggers, active {100 * guard_steps / max(n_ctrl, 1):.1f} % of the time")
     clr = q[:, 2] - g
     print(f"  trunk above the ground under it: mean {clr.mean():.2f} m, lowest {clr.min():.2f} m "
           f"(standing ~0.27 m), below 0.20 m {100 * np.mean(clr < 0.20):.0f} % of the time")
