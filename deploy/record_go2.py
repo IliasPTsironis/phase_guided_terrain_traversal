@@ -329,6 +329,9 @@ def main():
                     help="sim2real stress test: +20 ms control latency, LiDAR heightmap 0.1 s "
                          "old with +-3 cm localisation error and +-2 cm noise, floor friction "
                          "x0.7, motor Kp/Kd x0.9 and a 0.3 m/s push every 3-6 s")
+    ap.add_argument("--no-push", action="store_true",
+                    help="with --stress: no pushes (latency, LiDAR map errors, friction and motors "
+                         "only, as in a normal lab run)")
     ap.add_argument("--hm-scale", type=float, default=1.0,
                     help="multiply the heightmap the policy sees (deploy_real.py of the original "
                          "code used 1.5): tests how sensitive a policy is to a mis-scaled map")
@@ -485,7 +488,7 @@ def main():
                 # 20 ms latency: the motors get the previous action
                 applied = prev_action if prev_action is not None else last_action
                 prev_action = last_action.copy()
-                if d.time >= t_push:
+                if d.time >= t_push and not args.no_push:
                     ang = srng.uniform(0, 2 * np.pi)
                     d.qvel[0:2] += 0.3 * np.array([np.cos(ang), np.sin(ang)])
                     t_push = d.time + srng.uniform(3.0, 6.0)
