@@ -89,6 +89,8 @@ _parser.add_argument('--max-yaw', type=float, default=0.5,
                      help='rad/s: cap on the turning command (training range: 0.7)')
 _parser.add_argument('--cmd-rate', type=float, default=0.5,
                      help='m/s per s (and rad/s per s): how fast the command may change')
+_parser.add_argument('--hm-scale', type=float, default=1.0,
+                     help='heightmap scale; training uses 1.0 (the original deploy code had 1.5)')
 _args, _ = _parser.parse_known_args()
 
 mode = _args.method
@@ -441,7 +443,7 @@ class Custom():
         phase_obs = np.concatenate([cos, sin])
         z_values=self.heightmap.ravel()
         z_normal=z_values-np.min(z_values)
-        z_normal*=1.5
+        z_normal*=_args.hm_scale   # training: 1.0 (original code: 1.5)
         if command_type=="controller":
             self.cmd[0] = cmd_scale[0]*self.remote_controller.ly
             self.cmd[1] = cmd_scale[1]*self.remote_controller.lx * -1

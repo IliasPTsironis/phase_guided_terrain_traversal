@@ -329,6 +329,9 @@ def main():
                     help="sim2real stress test: +20 ms control latency, LiDAR heightmap 0.1 s "
                          "old with +-3 cm localisation error and +-2 cm noise, floor friction "
                          "x0.7, motor Kp/Kd x0.9 and a 0.3 m/s push every 3-6 s")
+    ap.add_argument("--hm-scale", type=float, default=1.0,
+                    help="multiply the heightmap the policy sees (deploy_real.py of the original "
+                         "code used 1.5): tests how sensitive a policy is to a mis-scaled map")
     ap.add_argument("--full-collision", action="store_true",
                     help="body and legs collide too (training uses a feet-only model)")
     args = ap.parse_args()
@@ -472,10 +475,10 @@ def main():
             else:
                 z = sensor(m, d, d.qpos[:3], yaw)[..., 2].ravel()
             obs = np.hstack([d.sensor("gyro").data, R.T @ np.array([0, 0, -1.0]), d.qpos[7:] - default_pose,
-                             d.qvel[6:], np.cos(phase), np.sin(phase), z - np.min(z), gait_freq,
+                             d.qvel[6:], np.cos(phase), np.sin(phase), args.hm_scale * (z - np.min(z)), gait_freq,
                              last_action, cmd]) if args.method != "baseline" else \
                 np.hstack([d.sensor("gyro").data, R.T @ np.array([0, 0, -1.0]), d.qpos[7:] - default_pose,
-                           d.qvel[6:], z - np.min(z), last_action, cmd])
+                           d.qvel[6:], args.hm_scale * (z - np.min(z)), last_action, cmd])
             with torch.no_grad():
                 last_action = policy(torch.tensor(obs, dtype=torch.float32).reshape(1, -1)).numpy().ravel()
             if args.stress:
