@@ -344,7 +344,7 @@ class Joystick_Base(robot_base.RobotEnv):
 
     mean = jp.mean(z_values)
     std = jp.std(z_values)
-    z_normal=z_values-jp.min(z_values)
+    z_normal=(z_values-jp.min(z_values))*info.get("hm_scale", 1.0)   # as record_go2/deploy_real --hm-scale
     noisy_heightscan = (
       z_normal
       + (2 * jax.random.uniform(noise_rng, z_normal.shape) - 1)
@@ -457,12 +457,19 @@ class Joystick_Base(robot_base.RobotEnv):
     """Per-episode sim2real values (level_real); zeros when not configured."""
     s2r = self._config.get("sim2real", None)
     if s2r is None:
-      return {"act_delay": jp.array(False), "hm_lag": jp.array(0.0), "hm_xy": jp.zeros(2)}
-    k1, k2, k3 = jax.random.split(jax.random.fold_in(rng, 7), 3)
+      return {"act_delay": jp.array(False), "hm_lag": jp.array(0.0), "hm_xy": jp.zeros(2),
+              "hm_scale": jp.array(1.0)}
+    k1, k2, k3, k4, k5 = jax.random.split(jax.random.fold_in(rng, 7), 5)
+    # level_robust: in some episodes a perfect map (no lag, no offset), so that
+    # the simulator's own map is not "out of distribution" for the policy; and
+    # a per-episode scale of the step heights (LiDAR that under/over-estimates
+    # steps). level_real leaves both off (clean_prob 0, scale 1).
+    clean = jax.random.uniform(k4) < s2r.get("clean_prob", 0.0)
     return {
         "act_delay": jax.random.uniform(k1) < s2r.act_delay_prob,
-        "hm_lag": jax.random.uniform(k2, minval=0.0, maxval=s2r.hm_lag_max),
-        "hm_xy": jax.random.uniform(k3, (2,), minval=-s2r.hm_xy_noise, maxval=s2r.hm_xy_noise),
+        "hm_lag": jp.where(clean, 0.0, jax.random.uniform(k2, minval=0.0, maxval=s2r.hm_lag_max)),
+        "hm_xy": jp.where(clean, 0.0, jax.random.uniform(k3, (2,), minval=-s2r.hm_xy_noise, maxval=s2r.hm_xy_noise)),
+        "hm_scale": jax.random.uniform(k5, minval=s2r.get("hm_scale_min", 1.0), maxval=s2r.get("hm_scale_max", 1.0)),
     }
 
   def _feet_ground(self, data: mjx.Data) -> jax.Array:

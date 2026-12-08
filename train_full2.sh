@@ -16,7 +16,7 @@ TASK="${TASK:-stairs_full}"
 read -ra EXTRA <<< "${EXTRA:-}"            # more train.py arguments, e.g. EXTRA="--discount 0.99"               # stairs_full: full collision model, stairs: feet only
 prev="${FROM:?set FROM=<checkpoint name>, e.g. FROM=go2_full_nature07_run0}"
 for level in "${LEVELS[@]}"; do
-    name="${PREFIX}_${level}_run0"
+    name="${PREFIX}_${level}_run${RUN:-0}"   # RUN=1 with EXTRA="--seed 1": a second run of the same recipe
     echo "=== $name from $prev  $METHOD  $TASK  lr $LR  ${EXTRA[*]}  ($(date)) ==="
     rm -rf "checks_stairs/checkpoint_${name}"
     python3 -m training.train --robot go2 --method "$METHOD" --task_name "$TASK" \

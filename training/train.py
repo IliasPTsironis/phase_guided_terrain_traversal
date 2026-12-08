@@ -141,7 +141,7 @@ def run_training(args,progress_fn):
 
   env_name = robot_cfg.ROBOT_NAME
 
-  if args.method in ("pgtt", "level", "level_climb", "level_full", "level_fast", "level_freeze", "level_band", "level_safe", "level_safe_push", "level_safe_sigma", "level_safe_notilt", "level_safe_nooffset", "level_safe_sigma_notilt", "level_real", "ablation_phase", "ablation_contact"):
+  if args.method in ("pgtt", "level", "level_climb", "level_full", "level_fast", "level_freeze", "level_band", "level_safe", "level_safe_push", "level_safe_sigma", "level_safe_notilt", "level_safe_nooffset", "level_safe_sigma_notilt", "level_real", "level_robust", "ablation_phase", "ablation_contact"):
     from robots.joystick_pgtt import Joystick
   elif args.method=="baseline":
     from robots.joystick import Joystick
@@ -170,7 +170,7 @@ def run_training(args,progress_fn):
     env_cfg=robot_cfg.level_safe_config()
   elif args.method=="level_safe_push":
     env_cfg=robot_cfg.level_safe_push_config()
-  elif args.method in ("level_safe_sigma", "level_safe_notilt", "level_safe_nooffset", "level_safe_sigma_notilt", "level_real"):
+  elif args.method in ("level_safe_sigma", "level_safe_notilt", "level_safe_nooffset", "level_safe_sigma_notilt", "level_real", "level_robust"):
     env_cfg=getattr(robot_cfg, args.method + "_config")()
   elif args.method=="baseline":
     env_cfg=robot_cfg.baseline_config()
@@ -181,7 +181,7 @@ def run_training(args,progress_fn):
   elif args.method=="ablation_contact":
     env_cfg=robot_cfg.ablation_contact_only_config()
 
-  if args.method in ("level", "level_climb", "level_full", "level_fast", "level_freeze", "level_band", "level_safe", "level_safe_push", "level_safe_sigma", "level_safe_notilt", "level_safe_nooffset", "level_safe_sigma_notilt", "level_real"):
+  if args.method in ("level", "level_climb", "level_full", "level_fast", "level_freeze", "level_band", "level_safe", "level_safe_push", "level_safe_sigma", "level_safe_notilt", "level_safe_nooffset", "level_safe_sigma_notilt", "level_real", "level_robust"):
       pass  # command range from the level configs
   elif args.eval_flag:
       env_cfg.command_config.u_max=[0.7,0.7,0.7]
@@ -211,6 +211,7 @@ def run_training(args,progress_fn):
         num_minibatches=args.num_minibatches,
         num_updates_per_batch=8,
         discounting=args.discount,
+        seed=args.seed,
         learning_rate=args.learning_rate,
         entropy_cost=args.entropy_cost,
         num_envs=args.num_envs,
@@ -330,6 +331,7 @@ if __name__ == "__main__":
     parser.add_argument('--checkpoint_folder', type=str, default=None, help='Checkpoint folder to restore from')
     parser.add_argument('--num_envs', type=int, default=None, help='Number of parallel environments (default: from robot config)')
     parser.add_argument('--batch_size', type=int, default=None, help='Batch size for PPO (default: from robot config)')
+    parser.add_argument('--seed', type=int, default=0, help='PPO random seed (another training run of the same recipe)')
     parser.add_argument('--discount', type=float, default=0.97, help='Discount factor')
     parser.add_argument('--learning_rate', type=float, default=3e-4, help='Learning rate')
     parser.add_argument('--entropy_cost', type=float, default=0.01, help='Entropy cost')

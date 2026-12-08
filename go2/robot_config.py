@@ -456,6 +456,22 @@ def level_real_config() -> config_dict.ConfigDict:
     return cfg
 
 
+
+def level_robust_config() -> config_dict.ConfigDict:
+    """level_real with a wider safety margin for the lab (08/12/2026). Train
+    with EXTRA="--discount 0.99" from go2_real.
+      - LiDAR heightmap up to 0.25 s old (was 0.15) and +-5 cm localisation
+        error (was +-3 cm): more than we expect, so the robot has a margin;
+      - 20 % of the episodes with a perfect map: go2_real got stuck more with
+        the simulator's perfect map (stairs: stuck 10 normal vs 3 stress);
+      - step heights seen x0.7-1.3 per episode: the real LiDAR may show a
+        10 cm step as 7 or 13 cm (Ntagkas's deploy scaled the map x1.5).
+    Everything else (latency, pushes, randomisation) as level_real."""
+    cfg = level_real_config()
+    cfg.sim2real = config_dict.create(act_delay_prob=0.5, hm_lag_max=0.25, hm_xy_noise=0.05,
+                                      clean_prob=0.2, hm_scale_min=0.7, hm_scale_max=1.3)
+    return cfg
+
 def level_full_config() -> config_dict.ConfigDict:
     """level_climb for the full collision model (26/11/2026). Trained with
     body, thighs and calves colliding, the policy kept the back level by
