@@ -433,6 +433,29 @@ def level_safe_sigma_notilt_config() -> config_dict.ConfigDict:
     return cfg
 
 
+def level_real_config() -> config_dict.ConfigDict:
+    """level_safe_sigma prepared for the real robot (08/12/2026). Train with
+    EXTRA="--discount 0.99" (d99: falls on 10 cm stairs 12 -> 6 of 56, as
+    Ntagkas's 5) from go2_d99, on stairs and natural terrain.
+    Adds what the simulator does not have and the real GO2 does:
+      - control latency: in 50 % of the episodes the motors get the action of
+        the previous step (+20 ms);
+      - LiDAR heightmap 0-0.15 s old (the robot has moved on) and localised
+        with +-3 cm error; height noise +-2 cm instead of +-1 cm;
+      - gentle pushes (0.1-0.5 m/s every 2-6 s): a slipping foot, a bump, the
+        drone landing.
+    Domain randomisation (friction 0.4-1.0, masses +-10 %, trunk +-1 kg,
+    CoM +-5 cm, Kp/Kd +-10 %) is already on for every method."""
+    cfg = level_safe_sigma_config()
+    cfg.sim2real = config_dict.create(act_delay_prob=0.5, hm_lag_max=0.15, hm_xy_noise=0.03)
+    cfg.noise_config.scales.heightscan = 0.02
+    cfg.pert_config.enable = True
+    cfg.pert_config.velocity_kick = [0.1, 0.5]
+    cfg.pert_config.kick_durations = [0.2, 0.5]
+    cfg.pert_config.kick_wait_times = [2.0, 6.0]
+    return cfg
+
+
 def level_full_config() -> config_dict.ConfigDict:
     """level_climb for the full collision model (26/11/2026). Trained with
     body, thighs and calves colliding, the policy kept the back level by

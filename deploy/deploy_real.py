@@ -80,6 +80,15 @@ _parser.add_argument('--vx', type=float, default=0.2, help='Forward speed when u
 _parser.add_argument('--vy', type=float, default=0.0, help='Lateral speed when using fixed command')
 _parser.add_argument('--yaw', type=float, default=0.0, help='Yaw rate when using fixed command')
 _parser.add_argument('--network', type=str, default=None, help='Network interface for ChannelFactoryInitialize')
+# Safety for the first lab tests (08/12/2026)
+_parser.add_argument('--max-tilt', type=float, default=25.0,
+                     help='deg: above this back tilt the robot sits down (same as button A)')
+_parser.add_argument('--max-speed', type=float, default=0.3,
+                     help='m/s: cap on the forward/sideways command (training range: 0.5 / 0.3)')
+_parser.add_argument('--max-yaw', type=float, default=0.5,
+                     help='rad/s: cap on the turning command (training range: 0.7)')
+_parser.add_argument('--cmd-rate', type=float, default=0.5,
+                     help='m/s per s (and rad/s per s): how fast the command may change')
 _args, _ = _parser.parse_known_args()
 
 mode = _args.method
@@ -224,6 +233,7 @@ class Custom():
         # self.lin_vel=np.zeros(3)
         self.heightmap = np.full((num_heightscans, num_widthscans), 0.0)
         self.emergency=False
+        self.cmd_smooth=np.zeros(3)   # rate-limited command given to the policy
         self.policy_armed = False
         self._arm_msg_printed = False
     def Init(self):
@@ -312,6 +322,14 @@ class Custom():
     def LowCmdWrite(self):
         if  self.remote_controller.button[KeyMap.A] == 1:
             self.emergency=True
+        if self.policy_armed and not self.emergency:
+            # Automatic emergency stop: the back tilts more than --max-tilt
+            # (a fall has started; the policy keeps it under ~10 deg normally).
+            g = get_gravity_orientation(self.low_state.imu_state.quaternion)
+            tilt = np.degrees(np.arccos(np.clip(-g[2], -1.0, 1.0)))
+            if tilt > _args.max_tilt:
+                self.emergency = True
+                print(f"EMERGENCY: back tilt {tilt:.1f} deg > {_args.max_tilt} deg, sitting down")
         if self.firstRun:
             for i in range(12):
                 self.startPos[i] = self.low_state.motor_state[i].q
@@ -430,6 +448,13 @@ class Custom():
             self.cmd[2] = cmd_scale[2]*self.remote_controller.rx * -1
         else:
             self.cmd=cmd_fixed.copy()
+        # Keep the command inside what the policy was trained on and safe for
+        # the first tests, and change it smoothly (no jumps from the sticks).
+        target = np.clip(self.cmd, [-_args.max_speed, -min(_args.max_speed, 0.3), -_args.max_yaw],
+                         [_args.max_speed, min(_args.max_speed, 0.3), _args.max_yaw])
+        step = _args.cmd_rate * self.dt
+        self.cmd_smooth = self.cmd_smooth + np.clip(target - self.cmd_smooth, -step, step)
+        self.cmd = self.cmd_smooth.copy()
         num_actions = 12
         if mode=="baseline":
             obs = np.hstack([

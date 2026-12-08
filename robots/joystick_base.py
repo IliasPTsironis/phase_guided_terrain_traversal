@@ -133,6 +133,9 @@ class Joystick_Base(robot_base.RobotEnv):
         "stance_offset":jp.zeros(4),
         # ground height under each foot at its last stance (freeze_stance_ref)
         "ground_ref":self._feet_ground(data),
+        # sim2real (level_real): per-episode action delay and heightmap lag/offset
+        **self._sim2real_sample(rng),
+        "obs_heightscan":heightscan,
         "motor_targets":0.*jp.ones(12),
         "qpos_error_history": qpos_error_history,
         "qvel_history": qvel_history,
@@ -164,7 +167,13 @@ class Joystick_Base(robot_base.RobotEnv):
 
     if self._config.pert_config.enable:
       state = self._maybe_apply_perturbation(state)
-    motor_targets = self._default_pose + action * self._config.action_scale
+    s2r = self._config.get("sim2real", None)
+    applied = action
+    if s2r is not None:
+      # One control step (20 ms) of extra latency in some episodes, as on the
+      # real robot (DDS + LiDAR pipeline).
+      applied = jp.where(state.info["act_delay"], state.info["last_act"], action)
+    motor_targets = self._default_pose + applied * self._config.action_scale
     data = mjx_env.step(
         self.mjx_model, state.data, motor_targets, self.n_substeps
     )
@@ -199,6 +208,17 @@ class Joystick_Base(robot_base.RobotEnv):
       jp.min(back_left)
     ])
     state.info["heightscan"]=heightscan
+    state.info["obs_heightscan"]=heightscan
+    if s2r is not None:
+      # What the policy SEES is the heightmap of the real robot: built from
+      # LiDAR scans that are up to ~0.15 s old (the robot has moved on since)
+      # and from a localisation with a few cm of error. The rewards keep using
+      # the true heightscan above.
+      pos = data.qpos[:3]
+      lagged = pos.at[:2].add(-state.info["hm_lag"] * self.get_global_linvel(data)[:2]
+                              + state.info["hm_xy"])
+      state.info["obs_heightscan"] = self._heightmap_fn(
+          self.mjx_model, data, lagged, self.get_yaw(data))
     state.info["H_max"]=H_max_value-H_min_value
     state.info["H_min"]=H_min_value
     state.info["stance_offset"], state.info["ground_ref"] = self._stance_offset(data, state.info)
@@ -320,7 +340,7 @@ class Joystick_Base(robot_base.RobotEnv):
     sin = jp.sin(info["phase"])
     phase = jp.concatenate([cos, sin])
 
-    z_values = info["heightscan"][..., 2].ravel()
+    z_values = info.get("obs_heightscan", info["heightscan"])[..., 2].ravel()
 
     mean = jp.mean(z_values)
     std = jp.std(z_values)
@@ -432,6 +452,18 @@ class Joystick_Base(robot_base.RobotEnv):
 
   def _level_body(self) -> bool:
     return bool(self._config.get("level_body", False))
+
+  def _sim2real_sample(self, rng: jax.Array) -> dict:
+    """Per-episode sim2real values (level_real); zeros when not configured."""
+    s2r = self._config.get("sim2real", None)
+    if s2r is None:
+      return {"act_delay": jp.array(False), "hm_lag": jp.array(0.0), "hm_xy": jp.zeros(2)}
+    k1, k2, k3 = jax.random.split(jax.random.fold_in(rng, 7), 3)
+    return {
+        "act_delay": jax.random.uniform(k1) < s2r.act_delay_prob,
+        "hm_lag": jax.random.uniform(k2, minval=0.0, maxval=s2r.hm_lag_max),
+        "hm_xy": jax.random.uniform(k3, (2,), minval=-s2r.hm_xy_noise, maxval=s2r.hm_xy_noise),
+    }
 
   def _feet_ground(self, data: mjx.Data) -> jax.Array:
     """Ground height (world z) right under each foot (zeros without level_body)."""

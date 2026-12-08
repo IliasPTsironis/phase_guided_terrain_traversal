@@ -325,6 +325,10 @@ def main():
     ap.add_argument("--guard-rate", type=float, default=99.0, help="rad/s, |roll rate, pitch rate| (off by default: the gait itself reaches 1.5-2)")
     ap.add_argument("--guard-hold", type=float, default=1.0, help="s")
     ap.add_argument("--guard-scale", type=float, default=0.3, help="command scale for --guard slow")
+    ap.add_argument("--stress", action="store_true",
+                    help="sim2real stress test: +20 ms control latency, LiDAR heightmap 0.1 s "
+                         "old with +-3 cm localisation error and +-2 cm noise, floor friction "
+                         "x0.7, motor Kp/Kd x0.9 and a 0.3 m/s push every 3-6 s")
     ap.add_argument("--full-collision", action="store_true",
                     help="body and legs collide too (training uses a feet-only model)")
     args = ap.parse_args()
@@ -356,6 +360,14 @@ def main():
     m = mujoco.MjModel.from_xml_path(xml.as_posix(), assets=robot_base.get_assets(consts))
     if args.terrain:
         load_terrain(m, args.terrain, args.terrain_env)
+    if args.stress:
+        m.geom_friction[:, 0] *= 0.7
+        m.actuator_gainprm[:, 0] *= 0.9
+        m.actuator_biasprm[:, 1:3] *= 0.9
+        srng = np.random.default_rng(args.seed + 1000)   # own stream: same routes as without --stress
+        stress_xy = srng.uniform(-0.03, 0.03, 2)
+        print(f"stress test: latency 20 ms, heightmap 0.1 s old, offset {stress_xy.round(3)} m, "
+              "noise +-2 cm, friction x0.7, Kp/Kd x0.9, pushes 0.3 m/s every 3-6 s")
     if args.extra_mass > 0:
         # Payload as a point mass 7 cm above the trunk's centre of mass (top of
         # the back): new mass, shifted centre of mass and parallel-axis inertia.
@@ -431,6 +443,7 @@ def main():
     fell, k, t_vid = False, 0, 0.0
     guard_until, guard_n, guard_steps, n_ctrl = -1.0, 0, 0, 0
     cmd_base = cmd.copy()
+    prev_action, t_push = None, 4.0
     while d.time < t_end:
         if k % n_sub == 0:
             R = d.site_xmat[imu].reshape(3, 3)
@@ -451,7 +464,13 @@ def main():
                     guard_steps += 1
             n_ctrl += 1
             phase = np.fmod(phase + 2 * np.pi * gait_freq * cfg.ctrl_dt, 2 * np.pi)
-            z = sensor(m, d, d.qpos[:3], yaw)[..., 2].ravel()
+            if args.stress:
+                p_hm = d.qpos[:3].copy()
+                p_hm[:2] += -0.1 * d.qvel[:2] + stress_xy
+                z = sensor(m, d, p_hm, yaw)[..., 2].ravel()
+                z = z + srng.uniform(-0.02, 0.02, z.shape)
+            else:
+                z = sensor(m, d, d.qpos[:3], yaw)[..., 2].ravel()
             obs = np.hstack([d.sensor("gyro").data, R.T @ np.array([0, 0, -1.0]), d.qpos[7:] - default_pose,
                              d.qvel[6:], np.cos(phase), np.sin(phase), z - np.min(z), gait_freq,
                              last_action, cmd]) if args.method != "baseline" else \
@@ -459,7 +478,17 @@ def main():
                            d.qvel[6:], z - np.min(z), last_action, cmd])
             with torch.no_grad():
                 last_action = policy(torch.tensor(obs, dtype=torch.float32).reshape(1, -1)).numpy().ravel()
-            d.ctrl[:] = default_pose + cfg.action_scale * last_action
+            if args.stress:
+                # 20 ms latency: the motors get the previous action
+                applied = prev_action if prev_action is not None else last_action
+                prev_action = last_action.copy()
+                if d.time >= t_push:
+                    ang = srng.uniform(0, 2 * np.pi)
+                    d.qvel[0:2] += 0.3 * np.array([np.cos(ang), np.sin(ang)])
+                    t_push = d.time + srng.uniform(3.0, 6.0)
+            else:
+                applied = last_action
+            d.ctrl[:] = default_pose + cfg.action_scale * applied
             up = R[2, 2]
             tilt = float(np.rad2deg(np.arccos(np.clip(up, -1, 1))))
             log["t"].append(d.time); log["qpos"].append(d.qpos.copy()); log["vel"].append(d.qvel[:3].copy())
