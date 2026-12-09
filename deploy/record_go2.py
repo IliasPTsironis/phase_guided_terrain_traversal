@@ -228,6 +228,91 @@ class NatureRouteCommand:
         return np.array([vx, 0.0, wz])
 
 
+class StatsOverlay:
+    """Statistics panel drawn on each video frame (PIL): back tilt now / max /
+    mean / time above 10 deg with a 10 s tilt plot, forward and lateral speed
+    against the command, turn rate against the command, trunk height above the
+    ground, checkpoints, pushes and the safety guard."""
+
+    def __init__(self, title, w, h, extra=""):
+        from PIL import ImageFont
+        import matplotlib
+        fdir = os.path.join(os.path.dirname(matplotlib.__file__), "mpl-data", "fonts", "ttf")
+        sc = h / 720
+        self.f = ImageFont.truetype(os.path.join(fdir, "DejaVuSans.ttf"), int(19 * sc))
+        self.fb = ImageFont.truetype(os.path.join(fdir, "DejaVuSans-Bold.ttf"), int(21 * sc))
+        self.fs = ImageFont.truetype(os.path.join(fdir, "DejaVuSans.ttf"), int(15 * sc))
+        self.title, self.extra, self.w, self.h, self.sc = title, extra, w, h, sc
+        self.t, self.tilt, self.tmax, self.tsum, self.n, self.n10 = 0.0, 0.0, 0.0, 0.0, 0, 0
+        self.v = np.zeros(3); self.wz = 0.0; self.cmd = np.zeros(3); self.trunk = 0.0; self.cp = None
+        self.hist, self.t_push, self.guard, self.fell = [], -10.0, False, False
+
+    def update(self, t, tilt, v_body, wz, cmd, trunk, checkpoints, guard=False):
+        a = 0.1                                       # ~0.2 s smoothing of the gait sway
+        if t > 2.0:                                   # statistics while walking (as the tests)
+            self.tmax = max(self.tmax, tilt); self.tsum += tilt; self.n += 1; self.n10 += tilt > 10
+        self.v = (1 - a) * self.v + a * np.asarray(v_body); self.wz = (1 - a) * self.wz + a * wz
+        self.t, self.tilt, self.cmd, self.trunk, self.cp, self.guard = t, tilt, np.asarray(cmd), trunk, checkpoints, guard
+        self.hist.append((t, tilt))
+        while self.hist and self.hist[0][0] < t - 10.0:
+            self.hist.pop(0)
+
+    def draw(self, frame, t):
+        from PIL import Image, ImageDraw
+        img = Image.fromarray(frame).convert("RGBA")
+        lay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        g = ImageDraw.Draw(lay)
+        s = self.sc; x0, y0, pw = int(14 * s), int(14 * s), int(545 * s)
+        lh = int(27 * s)
+        rows = [
+            ("Κλίση πλάτης", f"{self.tilt:4.1f}°", (230, 70, 50) if self.tilt > 10 else None),
+            ("Μέγιστη κλίση", f"{self.tmax:4.1f}°", None),
+            ("Μέση κλίση", f"{self.tsum / max(self.n, 1):4.1f}°", None),
+            ("Χρόνος > 10°", f"{100 * self.n10 / max(self.n, 1):4.1f} %", None),
+            ("Ταχύτητα εμπρός", f"{self.v[0]:+.2f} m/s  (εντολή {self.cmd[0]:+.2f})", None),
+            ("Πλάγια ταχύτητα", f"{self.v[1]:+.2f} m/s", None),
+            ("Ταχύτητα στροφής", f"{self.wz:+.2f} rad/s  (εντολή {self.cmd[2]:+.2f})", None),
+            ("Κορμός από έδαφος", f"{self.trunk:.2f} m", None),
+        ]
+        if self.cp is not None:
+            rows.append(("Checkpoints", f"{self.cp}", None))
+        ph = int(64 * s) + lh * len(rows) + int(118 * s)
+        g.rounded_rectangle([x0, y0, x0 + pw, y0 + ph], radius=int(10 * s), fill=(15, 15, 20, 175))
+        g.text((x0 + 14 * s, y0 + 10 * s), self.title, font=self.fb, fill=(255, 255, 255))
+        g.text((x0 + 14 * s, y0 + 38 * s), f"t = {t:5.1f} s" + (f"   {self.extra}" if self.extra else ""),
+               font=self.fs, fill=(190, 190, 190))
+        y = y0 + int(64 * s)
+        for k, val, col in rows:
+            g.text((x0 + 14 * s, y), k, font=self.f, fill=(200, 200, 200))
+            g.text((x0 + 240 * s, y), val, font=self.f, fill=col or (255, 255, 255))
+            y += lh
+        # tilt over the last 10 s, with the 10 deg line
+        gx0, gx1, gy1 = x0 + 14 * s, x0 + pw - 14 * s, y + 104 * s
+        gy0, top = y + 30 * s, 15.0
+        g.text((gx0, y + 6 * s), "Κλίση, τελευταία 10 s (0–15°)", font=self.fs, fill=(170, 170, 170))
+        g.rectangle([gx0, gy0, gx1, gy1], outline=(110, 110, 110))
+        yl = gy1 - (gy1 - gy0) * 10 / top
+        g.line([gx0, yl, gx1, yl], fill=(230, 70, 50, 200), width=1)
+        if len(self.hist) > 1:
+            pts = [(gx1 - (gx1 - gx0) * (t - tt) / 10.0, gy1 - (gy1 - gy0) * min(a, top) / top) for tt, a in self.hist]
+            g.line(pts, fill=(120, 190, 255), width=max(2, int(2 * s)))
+        # events
+        ev = []
+        if t - self.t_push < 0.8:
+            ev.append(("ΣΠΡΩΞΙΜΟ", (255, 170, 40)))
+        if self.guard:
+            ev.append(("ΕΠΙΤΗΡΗΤΗΣ: ΦΡΕΝΟ", (255, 170, 40)))
+        if self.fell:
+            ev.append(("ΠΤΩΣΗ", (230, 50, 50)))
+        ex = x0 + pw + int(14 * s)
+        for txt, col in ev:
+            bw = g.textlength(txt, font=self.fb) + 24 * s
+            g.rounded_rectangle([ex, y0, ex + bw, y0 + 38 * s], radius=int(8 * s), fill=col + (220,))
+            g.text((ex + 12 * s, y0 + 7 * s), txt, font=self.fb, fill=(20, 20, 20))
+            ex += bw + 10 * s
+        return np.asarray(Image.alpha_composite(img, lay).convert("RGB"))
+
+
 def load_terrain(m, path, env):
     """Put the boxes of one terrain of a .npy (nature_terrain.py / levelXX.npy
     layout) into the box geoms of the test scene; the rest go far away."""
@@ -303,6 +388,11 @@ def main():
     ap.add_argument("--freq", type=float, default=None, help="gait frequency (Hz)")
     ap.add_argument("--out", default=None, help="recording .npz")
     ap.add_argument("--video", default=None)
+    ap.add_argument("--video-size", type=int, nargs=2, default=[1280, 720], metavar=("W", "H"),
+                    help="video resolution (default 1280 720)")
+    ap.add_argument("--no-overlay", action="store_true",
+                    help="video without the statistics panel (tilt, speed, turn rate, ...)")
+    ap.add_argument("--video-title", default=None, help="title in the statistics panel (default: the policy name)")
     ap.add_argument("--step-height", type=float, default=None,
                     help="rescale the terrain so every step is this high (m), e.g. 0.10")
     ap.add_argument("--terrain", default=None,
@@ -437,7 +527,14 @@ def main():
     ren = writer = cam = None
     if args.video:
         import imageio
-        ren = mujoco.Renderer(m, 480, 640)
+        vw, vh = args.video_size
+        m.vis.global_.offwidth, m.vis.global_.offheight = max(vw, m.vis.global_.offwidth), max(vh, m.vis.global_.offheight)
+        ren = mujoco.Renderer(m, vh, vw)
+        overlay = None if args.no_overlay else StatsOverlay(
+            args.video_title or args.policy, vw, vh,
+            extra=" · ".join(x for x in ("stress" if args.stress else "",
+                                         "χωρίς σπρωξίματα" if args.stress and args.no_push else "",
+                                         f"guard {args.guard}" if args.guard != "none" else "") if x))
         writer = imageio.get_writer(args.video, fps=25, quality=7, macro_block_size=8)
         cam = mujoco.MjvCamera()
         cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
@@ -491,6 +588,8 @@ def main():
                 if d.time >= t_push and not args.no_push:
                     ang = srng.uniform(0, 2 * np.pi)
                     d.qvel[0:2] += 0.3 * np.array([np.cos(ang), np.sin(ang)])
+                    if writer is not None and overlay is not None:
+                        overlay.t_push = d.time
                     t_push = d.time + srng.uniform(3.0, 6.0)
             else:
                 applied = last_action
@@ -500,16 +599,30 @@ def main():
             log["t"].append(d.time); log["qpos"].append(d.qpos.copy()); log["vel"].append(d.qvel[:3].copy())
             log["cmd"].append(cmd.copy()); log["tilt"].append(tilt)
             log["ground"].append(ground_below(m, d, d.qpos[:2]))
+            if writer is not None and overlay is not None:
+                overlay.update(d.time, tilt, R.T @ d.qvel[:3], float(d.sensor("gyro").data[2]), cmd,
+                               d.qpos[2] - log["ground"][-1], getattr(cmd_fn, "crossings", None),
+                               guard=d.time < guard_until)
             if up < 0.5:
                 fell = True
                 print(f"FELL at t = {d.time:.1f} s")
+                if writer is not None:
+                    # hold the last picture 2 s, marked
+                    ren.update_scene(d, camera=cam)
+                    frame = ren.render()
+                    if overlay is not None:
+                        overlay.fell = True
+                        frame = overlay.draw(frame, d.time)
+                    for _ in range(50):
+                        writer.append_data(frame)
                 break
         mujoco.mj_step(m, d)
         k += 1
         if writer is not None and d.time >= t_vid:
             t_vid += 1 / 25
             ren.update_scene(d, camera=cam)
-            writer.append_data(ren.render())
+            frame = ren.render()
+            writer.append_data(overlay.draw(frame, d.time) if overlay is not None else frame)
     if writer is not None:
         writer.close()
 
