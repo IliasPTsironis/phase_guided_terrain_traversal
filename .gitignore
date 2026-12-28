@@ -11,3 +11,7 @@ plotting
 .vscode
 Dockerfile.train
 evals/
+
+# black boxes of deploy_real.py / sim2sim_demo.py
+logs_real/
+demo_safety/

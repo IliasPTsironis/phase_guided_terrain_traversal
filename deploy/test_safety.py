@@ -317,17 +317,23 @@ w.temp = 80.0
 run(c, w, w.t + 0.1)
 check("motor 68 C -> slow, 80 C -> sit", s1 and c.emergency and "motor_temp" in c.monitor.sit_causes)
 
-# 14. NaN / huge action from the network
+# 14. impossible / NaN action from the network (its output is tanh: |a| <= 1)
 c, w = armed_robot()
-c._infer = lambda obs: np.full(12, 2.9)                    # large but finite: clipped, no sit
+c._infer = lambda obs: np.full(12, 0.999)                  # largest possible action: no reaction
 run(c, w, w.t + 0.2)
 q = np.array(published[-1])
-check("action 2.9 -> targets clipped to the training ranges, no sit",
-      not c.emergency and np.all(q <= sf.CTRL_HIGH + 1e-9) and c.monitor.clipped_targets > 0)
+check("action 0.999 (largest after tanh) -> no reaction, targets in range",
+      not c.emergency and np.all(q <= sf.CTRL_HIGH + 1e-9) and np.all(q >= sf.CTRL_LOW - 1e-9))
+c._infer = lambda obs: np.full(12, 1.5)                    # impossible for the network
+run(c, w, w.t + 0.05)
+check("action 1.5 (impossible after tanh) -> sit", c.emergency and "action" in c.monitor.sit_causes)
+c, w = armed_robot()
 c._infer = lambda obs: np.full(12, np.nan)
 run(c, w, w.t + 0.05)
 check("NaN action -> sit, NaN never sent to the motors",
       c.emergency and "action" in c.monitor.sit_causes and np.all(np.isfinite(published)))
+mon = sf.SafetyMonitor(BASE_CFG)
+check("target clipping (safety net) works", np.allclose(mon.clip_targets(np.full(12, 9.0)), sf.CTRL_HIGH))
 
 # 15. late policy loop (computer overloaded): 5 late steps in a row -> sit
 c, w = armed_robot()

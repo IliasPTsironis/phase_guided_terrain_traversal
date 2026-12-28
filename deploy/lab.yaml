@@ -37,8 +37,10 @@ loop:
 
 # ---- Policy output ----
 action:
-  max_abs: 3.0            # |action| above this (or NaN) -> sit; training actions stay well below
-  clip_to_ctrlrange: true # clip PD targets to the ranges MuJoCo enforced in training
+  max_abs: 1.001          # the network ends in tanh, so |action| <= 1 always: more (or NaN)
+                          # means a broken policy file / network -> sit
+  clip_to_ctrlrange: true # safety net: PD targets clipped to the ranges MuJoCo enforced in training
+                          # (with |action| <= 1 and action_scale 0.5 they are never reached)
 
 # ---- Dead-man button: the policy walks only while it is held ----
 deadman:
