@@ -264,6 +264,7 @@ class Custom():
         self.odom_xy, self.odom_yaw = None, 0.0
         self.level, self.causes = sf.OK, []
         self.cmd_raw = np.zeros(3)
+        self.hm_clipped = 0
         self._b_was_down = False
         self._t_armed = None
         try:
@@ -529,6 +530,13 @@ class Custom():
         z_values=self.heightmap.ravel()
         z_normal=z_values-np.min(z_values)
         z_normal*=_args.hm_scale   # training: 1.0 (original code: 1.5)
+        # Never show the policy more than it ever saw in training (~0.39 m:
+        # 0.29 m in a window of the training terrains x1.3 + noise): a chair,
+        # a wall or a leg appears as the tallest map it knows, not as an
+        # unknown value.
+        hm_max = CFG["heightmap"]["clip_max"]
+        self.hm_clipped = int(np.sum(z_normal > hm_max))
+        z_normal = np.minimum(z_normal, hm_max)
         if command_type=="controller":
             self.cmd[0] = cmd_scale[0]*self.remote_controller.ly
             self.cmd[1] = cmd_scale[1]*self.remote_controller.lx * -1
@@ -613,7 +621,8 @@ class Custom():
             odom=(nan3 if self.odom_xy is None else np.r_[self.odom_xy, self.odom_yaw]),
             soc=(np.nan if soc is None else soc), temps=(np.full(12, np.nan) if temps is None else temps),
             feet=(np.full(4, np.nan) if feet is None else feet), policy_ms=policy_ms,
-            clipped=self.monitor.clipped_targets, foot_events=self.monitor.foot_events)
+            clipped=self.monitor.clipped_targets, foot_events=self.monitor.foot_events,
+            hm_clipped=self.hm_clipped)
         return target_dof_pos
 
     def _infer(self, obs):

@@ -472,6 +472,17 @@ def level_robust_config() -> config_dict.ConfigDict:
                                       clean_prob=0.2, hm_scale_min=0.7, hm_scale_max=1.3)
     return cfg
 
+def level_robust_cc_config() -> config_dict.ConfigDict:
+    """level_robust with a "clean" critic (28/12/2026). The value network
+    (training only, not on the robot) sees the true state: no sensor noise and
+    the true heightmap, instead of the noisy, late, shifted, scaled map the
+    actor sees. Same size as before (156), so it continues from go2_robust:
+    METHOD=level_robust_cc FROM=go2_robust_nature10_run0 EXTRA="--discount 0.99".
+    The actor, its observation and every reward are those of level_robust."""
+    cfg = level_robust_config()
+    cfg.critic_clean = True
+    return cfg
+
 def level_full_config() -> config_dict.ConfigDict:
     """level_climb for the full collision model (26/11/2026). Trained with
     body, thighs and calves colliding, the policy kept the back level by

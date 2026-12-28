@@ -283,6 +283,16 @@ w.heightmap = hm
 run(c, w, w.t + 1.5)
 check("heightmap 50 % NaN -> rejected -> sit", c.emergency and "heightmap" in c.monitor.sit_causes)
 
+# 10b. something tall in the map (chair, wall): cut to what training saw, no reaction
+c, w = armed_robot()
+hm = np.zeros((11, 9)); hm[2:5, 6:9] = 0.9                  # 90 cm object at the side
+w.heightmap = hm
+seen = []
+c._infer = lambda obs: (seen.append(np.max(obs[38:137])), np.zeros(12))[1]
+run(c, w, w.t + 0.5)
+check("90 cm object in the map -> the policy sees at most 0.40 m, keeps walking",
+      not c.emergency and max(seen) <= 0.40 + 1e-9 and c.hm_clipped == 9, f"max seen {max(seen):.2f} m")
+
 # 11. dead-man released: slow at once, sit after 1 s; re-pressed in time: back to normal
 c, w = armed_robot()
 w.ly = 1.0

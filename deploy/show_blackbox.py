@@ -30,6 +30,9 @@ print(f"tilt: mean {np.nanmean(log['tilt']):.2f} deg, max {np.nanmax(log['tilt']
 print(f"command vx: max {np.max(log['cmd'][:, 0]):.2f} m/s; policy step {np.median(log['policy_ms']):.2f} ms "
       f"(max {np.max(log['policy_ms']):.2f}); heightmap age max {np.max(log['hm_age']):.2f} s")
 print(f"targets clipped: {int(log['clipped'][-1])}; unloaded stance feet: {int(log['foot_events'][-1])}")
+if "hm_clipped" in log:
+    k = log["hm_clipped"] > 0
+    print(f"map cells above clip_max: in {100 * k.mean():.1f} % of the steps (max {int(log['hm_clipped'].max())} cells)")
 if np.isfinite(log["soc"]).any():
     print(f"battery {np.nanmax(log['soc']):.0f} -> {np.nanmin(log['soc']):.0f} %; "
           f"hottest motor {np.nanmax(log['temps']):.0f} C")

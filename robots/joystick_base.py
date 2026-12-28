@@ -385,8 +385,20 @@ class Joystick_Base(robot_base.RobotEnv):
     angvel = self.get_global_angvel(data)
     feet_vel = data.sensordata[self._foot_linvel_sensor_adr].ravel()
 
+    if self._config.get("critic_clean", False):
+      # Critic with the true values (level_robust_cc, 28/12/2026): no sensor
+      # noise and the TRUE heightmap (no LiDAR lag / offset / scale / noise),
+      # same layout and size as `state`, so a checkpoint of level_robust
+      # continues without change. The actor (`state`) is untouched.
+      z_true = info["heightscan"][..., 2].ravel()
+      critic_state = jp.hstack([
+          gyro, gravity, joint_angles - self._default_pose, joint_vel, phase,
+          z_true - jp.min(z_true), info["gait_freq"], info["last_act"], info["command"],
+      ])
+    else:
+      critic_state = state
     privileged_state = jp.hstack([
-        state,
+        critic_state,
         linvel,
     ])
 

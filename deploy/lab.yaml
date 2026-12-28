@@ -29,6 +29,8 @@ timeouts:
 # ---- Heightmap content ----
 heightmap:
   max_nan_fraction: 0.20  # above: the map is rejected (counts as not arrived)
+  clip_max: 0.40          # m: heights the policy sees (z - min, x hm-scale) are cut here.
+                          # Training saw at most ~0.39 m (0.29 m in the terrains x1.3 + noise)
 
 # ---- Policy loop (50 Hz = every 0.02 s) ----
 loop:
