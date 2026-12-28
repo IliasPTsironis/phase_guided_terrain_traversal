@@ -1,0 +1,91 @@
+# Safety settings for deploy_real.py (28/12/2026).
+# Every threshold of deploy/safety.py lives here, so that in the lab a value
+# is changed in this file, not in the code. Each run copies this file into its
+# black-box folder (logs_real/<date_time>/), so every test keeps the settings
+# it ran with.
+#
+# Three reactions:
+#   slow : the command goes smoothly to 0 (the robot keeps trotting in place)
+#          and comes back when the cause is gone;
+#   sit  : the same sitting routine as button A; cannot be undone in that run.
+
+# ---- Test stages (go2-pragmatiko.md, lab plan). Choose with --stage. ----
+# --max-speed / --max-yaw / --cmd-rate on the command line still override.
+stages:
+  1_stand:   {max_speed: 0.00, max_yaw: 0.00, cmd_rate: 0.5}   # policy on, no motion
+  2_slow:    {max_speed: 0.15, max_yaw: 0.30, cmd_rate: 0.5}   # first steps, flat floor
+  3_normal:  {max_speed: 0.30, max_yaw: 0.50, cmd_rate: 0.5}   # = the old defaults
+  4_full:    {max_speed: 0.40, max_yaw: 0.70, cmd_rate: 0.5}   # operating speed of the thesis
+default_stage: 1_stand
+
+# ---- Sensors that must keep arriving (seconds since the last message) ----
+timeouts:
+  lowstate_sit: 0.05      # IMU + joints, normally every 2 ms
+  heightmap_slow: 0.30    # training saw maps up to 0.25 s old (level_robust)
+  heightmap_sit: 1.00
+  odom_slow: 0.50         # only with geofence.enabled
+  odom_sit: 2.00
+
+# ---- Heightmap content ----
+heightmap:
+  max_nan_fraction: 0.20  # above: the map is rejected (counts as not arrived)
+
+# ---- Policy loop (50 Hz = every 0.02 s) ----
+loop:
+  max_period: 0.030       # s between two policy steps
+  max_late_steps: 5       # this many late steps in a row -> sit
+
+# ---- Policy output ----
+action:
+  max_abs: 3.0            # |action| above this (or NaN) -> sit; training actions stay well below
+  clip_to_ctrlrange: true # clip PD targets to the ranges MuJoCo enforced in training
+
+# ---- Dead-man button: the policy walks only while it is held ----
+deadman:
+  enabled: true
+  button: L2              # name from deploy/common/remote_controller.py KeyMap
+  grace: 1.0              # s released -> slow at once, sit after this
+
+# ---- Body tilt (IMU) ----
+tilt:
+  sit_deg: 25.0           # as --max-tilt before; the policy keeps < 10 deg
+  arm_max_deg: 10.0       # B is refused if the robot is not standing level
+
+# ---- Battery (LowState bms_state.soc, %) ----
+battery:
+  arm_min: 30             # B is refused below this
+  warn: 25                # message once
+  sit: 15
+
+# ---- Motor temperatures (LowState motor_state[i].temperature, deg C) ----
+# Starting values: check them against the GO2 manual / what the robot shows
+# after a few minutes on the stairs, and adjust.
+motors:
+  slow: 65
+  sit: 75
+
+# ---- Foot contacts (LowState foot_force, raw units) ----
+# mode: off | monitor | slow.  "monitor" only logs; switch to "slow" after the
+# raw values have been calibrated from the black-box logs of the first tests.
+feet:
+  mode: monitor
+  min_force: 20           # raw value under which a foot counts as unloaded (CALIBRATE)
+  window: 0.08            # s a stance foot must stay unloaded to count
+                          # (at 2 Hz the middle of a stance lasts only 0.15 s)
+  stance_margin: 0.2      # skip this fraction at both ends of each stance phase
+  hold: 1.0               # s the slow-down lasts after the last unloaded foot (mode slow)
+
+# ---- Geofence around the start position (Point-LIO odometry) ----
+geofence:
+  enabled: false          # needs rt/aft_mapped_to_init; check the topic in the lab first
+  topic: rt/aft_mapped_to_init
+  half_x: 2.0             # m, rectangle around the start position, in the odometry frame
+  half_y: 2.0
+  margin: 0.5             # m inside the edge: the command may no longer point outwards
+  sit_beyond: 0.3         # m outside the edge -> sit
+
+# ---- Black box ----
+blackbox:
+  enabled: true
+  folder: logs_real
+  chunk: 10.0             # s per file (a crash loses at most this much)
