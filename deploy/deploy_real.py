@@ -75,8 +75,10 @@ num_widthscans=9
 
 _parser = argparse.ArgumentParser(description="Deploy real robot")
 _parser.add_argument('--robot', type=str, default='go2', help='Robot name: go2 or anymal')
-_parser.add_argument('--method', type=str, default='pgtt', help='Method: pgtt, baseline, or wild')
-_parser.add_argument('--level', type=str, default='level03', help='Terrain level: level03, level07, etc.')
+# Defaults = the lab policy (29/12/2026). Before, a forgotten --method/--level
+# loaded Ntagkas's pgtt level03 policy (no level back, 3 cm steps).
+_parser.add_argument('--method', type=str, default='robust', help='Method: robust (lab policy), real, pgtt, baseline, or wild')
+_parser.add_argument('--level', type=str, default='nature10', help='Terrain level: nature10, level10, level03, etc.')
 _parser.add_argument('--run', type=int, default=0, help='Run number')
 _parser.add_argument('--command_type', type=str, default='controller', help='Command source: controller or fixed')
 _parser.add_argument('--vx', type=float, default=0.2, help='Forward speed when using fixed command')
@@ -115,6 +117,7 @@ print(f"stage {STAGE}: max speed {LIMITS['max_speed']} m/s, max yaw {LIMITS['max
 mode = _args.method
 command_type = _args.command_type
 filename = f"policies/policy_{_args.robot}_{_args.method}_{_args.level}_run{_args.run}"
+print(f"policy: {filename}", flush=True)
 cmd_fixed = np.array([_args.vx, _args.vy, _args.yaw])
 
 PHASES=np.array([0.,np.pi,np.pi,0.])
@@ -248,6 +251,8 @@ class Custom():
         self.policy_target=np.array(self._targetPos_2)
         self.default_pos=np.array(self._targetPos_2)
         self.action_scale=0.5
+        if getattr(pn, "__file__", None) and not os.path.exists(filename):   # (test stand-ins have no file)
+            raise SystemExit(f"no policy file {filename} (check --method / --level / --run)")
         self.policy_network=pn.policy_net(policy_file=filename)
         self.phase=PHASES
         self.dt=ctrl_dt

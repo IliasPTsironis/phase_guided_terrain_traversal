@@ -400,6 +400,40 @@ check("black box: one row per policy step, causes recorded",
       and os.path.exists(os.path.join(c.blackbox.dir, "lab.yaml")),
       f"{n} rows, last causes {sf.decode_causes(log['reasons'][-1]) if n else '-'}")
 
+# 19. lab_check.py (pre-test check of the topics), with fake messages
+import deploy.lab_check as lc                              # noqa: E402
+F = lambda n, o: NS(name=n, offset=o, datatype=7, count=1)
+pts = np.zeros(99, dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("i", "<f4")])
+pts["z"] = np.linspace(-0.05, 0.08, 99)
+cloud = NS(width=9, height=11, fields=[F("x", 0), F("y", 4), F("z", 8), F("intensity", 12)], point_step=16,
+           data=pts.tobytes(), is_bigendian=False, is_dense=True)
+old = np.array([p[2] for p in dr.read_points(cloud, field_names=("x", "y", "z"))]).reshape(11, 9)
+check("lab_check reads the map exactly as deploy_real", np.array_equal(lc.pointcloud_z(cloud), old))
+
+
+def lab(send_hm=True, send_odom=False, soc=80.0):
+    t = [0.0]
+    chk = lc.LabCheck(BASE_CFG, clock=lambda: t[0])
+    w = World(); w.soc = soc
+    for k in range(2500):                                  # 5 s
+        t[0] = k * 0.002
+        chk.on_lowstate(w.lowstate(STAND))
+        if send_hm and k % 50 == 0:
+            chk.on_heightmap(cloud)
+        if send_odom and k % 25 == 0:
+            chk.on_odom(NS(pose=NS(pose=NS(position=NS(x=0.01 * k / 25, y=0.0, z=0.0)))))
+    return chk.report()
+
+
+lines, ok, geo = lab()
+check("lab_check: everything arrives -> READY", ok and not geo, lines[-1])
+lines, ok, geo = lab(send_hm=False)
+check("lab_check: no heightmap -> NOT READY", not ok and any(l.startswith("NO") and "heightmap" in l for l in lines))
+lines, ok, geo = lab(soc=20.0)
+check("lab_check: battery 20 % -> NOT READY", not ok)
+lines, ok, geo = lab(send_odom=True)
+check("lab_check: odometry arrives -> geofence can be enabled", ok and geo and "geofence.enabled" in lines[-1])
+
 # ---------------------------------------------------------------- report
 shutil.rmtree(tmp, ignore_errors=True)
 width = max(len(r[0]) for r in results)

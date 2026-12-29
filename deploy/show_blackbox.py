@@ -17,6 +17,9 @@ import deploy.safety as sf
 ap = argparse.ArgumentParser()
 ap.add_argument("folder")
 ap.add_argument("--png", action="store_true")
+ap.add_argument("--calibrate", action="store_true",
+                help="suggest lab.yaml values from this run (foot forces, motor heating, map age)")
+ap.add_argument("--config", default="deploy/lab.yaml")
 a = ap.parse_args()
 
 log = sf.load_blackbox(a.folder)
@@ -41,6 +44,52 @@ for lvl in (sf.SLOW, sf.SIT):
     if len(idx):
         causes = sorted({c for b in log["reasons"][idx] for c in sf.decode_causes(b)})
         print(f"{sf.LEVEL_NAME[lvl]}: {len(idx)} steps from t = {t[idx[0]]:.1f} s, causes {causes}")
+
+if a.calibrate:
+    cfg = sf.load_config(a.config)
+    print("\n--- calibration (suggested lab.yaml values) ---")
+    # gait phase of each foot from the observation (cos 4, sin 4 at 30:38)
+    ph = np.mod(np.arctan2(log["obs"][:, 34:38], log["obs"][:, 30:34]), 2 * np.pi) / np.pi   # 0..1 stance, 1..2 swing
+    mgn = cfg["feet"]["stance_margin"]
+    feet = log["feet"]
+    if np.isfinite(feet).any():
+        stance = (ph > mgn) & (ph < 1 - mgn)
+        swing = (ph > 1 + mgn) & (ph < 2 - mgn)
+        lo_st, hi_sw = [], []
+        for i, name in enumerate(["FR", "FL", "RR", "RL"]):
+            st, sw = feet[stance[:, i], i], feet[swing[:, i], i]
+            if len(st) < 20 or len(sw) < 20:
+                print(f"{name}: too few steps (stance {len(st)}, swing {len(sw)})"); continue
+            p5, p95 = np.percentile(st, 5), np.percentile(sw, 95)
+            lo_st.append(p5); hi_sw.append(p95)
+            print(f"{name}: stance median {np.median(st):.0f}, 5 % {p5:.0f} | swing median {np.median(sw):.0f}, 95 % {p95:.0f}")
+        if lo_st:
+            lo, hi = min(lo_st), max(hi_sw)
+            if lo > hi:
+                print(f"feet.min_force: {0.5 * (lo + hi):.0f}   (between swing {hi:.0f} and stance {lo:.0f}; "
+                      f"then feet.mode: slow)")
+            else:
+                print(f"feet: stance and swing forces overlap (stance 5 % {lo:.0f} <= swing 95 % {hi:.0f}): "
+                      f"keep feet.mode: monitor")
+    else:
+        print("feet: no foot forces in this log")
+    T = log["temps"]
+    if np.isfinite(T).any() and t[-1] - t[0] > 60:
+        mins = (t - t[0]) / 60
+        slopes = [np.polyfit(mins, T[:, j], 1)[0] for j in range(12)]
+        j = int(np.argmax(slopes)); tmax = float(np.nanmax(T[-1]))
+        left = (cfg["motors"]["slow"] - tmax) / max(slopes[j], 1e-6)
+        print(f"motors: fastest heating {slopes[j]:.2f} C/min (motor {j}), now {tmax:.0f} C -> "
+              f"{cfg['motors']['slow']} C (slow) in ~{left:.0f} min at this pace")
+    else:
+        print("motors: need a run longer than 1 min with temperatures")
+    age = log["hm_age"]
+    p50, p99 = np.percentile(age, 50), np.percentile(age, 99)
+    print(f"map age: median {p50:.2f} s, 99 % {p99:.2f} s, max {age.max():.2f} s "
+          f"(slow at {cfg['timeouts']['heightmap_slow']} s: "
+          f"{'fine' if p99 < 0.7 * cfg['timeouts']['heightmap_slow'] else 'close - check the map rate'})")
+    pm = np.percentile(log["policy_ms"], 99)
+    print(f"policy step: 99 % {pm:.1f} ms (must stay well under 20 ms)")
 
 if a.png:
     import matplotlib
