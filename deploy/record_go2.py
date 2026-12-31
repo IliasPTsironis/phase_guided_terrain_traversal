@@ -446,7 +446,7 @@ def main():
     xml = consts.TEST_STAIRS_XML
     if args.full_collision:
         # Same terrain, but the robot model with collisions on body, thighs and calves.
-        # The same full-collision robot as in training (train_full.sh), if this
+        # The same full-collision robot as in training (experiments/train_full_collision.sh), if this
         # robot config has it; otherwise the menagerie go2_mjx.xml.
         full = consts.full_collisions_robot_xml().name if hasattr(consts, "full_collisions_robot_xml") else "go2_mjx.xml"
         txt = xml.read_text().replace("go2_mjx_feetonly.xml", full)

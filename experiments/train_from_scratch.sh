@@ -1,10 +1,11 @@
 #!/bin/bash
-# Train a method FROM SCRATCH through a whole curriculum (07/12/2026), e.g. to
-# see whether the level-back family carries an instability from its first
-# trainings: Ntagkas's stairs curriculum, then the natural terrain.
-#   METHOD=level_safe_sigma PREFIX=go2_scratch bash train_scratch.sh
+# Training from random weights through the whole curriculum: stairs of increasing
+# height, then natural terrain. Used to examine whether the policies inherit an
+# instability from the first training stages.
+#   METHOD=level_safe_sigma PREFIX=go2_scratch bash experiments/train_from_scratch.sh
 # The first stage starts from random weights, every next one from the
 # previous stage. Defaults of training.sh (lr 3e-4, 200 M steps per stage).
+cd "$(dirname "$0")/.." || exit 1
 set -o pipefail
 export PYTHONUNBUFFERED=1
 STEPS="${STEPS:-200_000_000}"
@@ -12,7 +13,7 @@ LR="${LR:-3e-4}"
 read -ra LEVELS <<< "${LEVELS:-level03 level07 level10 nature07 nature10}"
 METHOD="${METHOD:-level_safe_sigma}"
 PREFIX="${PREFIX:-go2_scratch}"
-TASK="${TASK:-stairs}"                  # stairs: feet only (as all our good policies)
+TASK="${TASK:-stairs}"                  # stairs: feet only (as in the final policies)
 prev=""
 for level in "${LEVELS[@]}"; do
     name="${PREFIX}_${level}_run0"

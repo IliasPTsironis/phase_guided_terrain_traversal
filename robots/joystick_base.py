@@ -386,7 +386,7 @@ class Joystick_Base(robot_base.RobotEnv):
     feet_vel = data.sensordata[self._foot_linvel_sensor_adr].ravel()
 
     if self._config.get("critic_clean", False):
-      # Critic with the true values (level_robust_cc, 28/12/2026): no sensor
+      # Critic with the true values (level_robust_cc): no sensor
       # noise and the TRUE heightmap (no LiDAR lag / offset / scale / noise),
       # same layout and size as `state`, so a checkpoint of level_robust
       # continues without change. The actor (`state`) is untouched.
@@ -504,7 +504,7 @@ class Joystick_Base(robot_base.RobotEnv):
     amount. Returns (offset, ground_ref); zeros when level_body is off
     (original PGTT behaviour).
 
-    freeze_stance_ref (01/12/2026): without it the ground is read under every
+    freeze_stance_ref: without it the ground is read under every
     foot at every step, so when a SWINGING foot passes over a step edge the
     mean jumps by ~1/4 of the step and the targets of the three STANCE feet
     jump with it, although nothing changed under them. With it:
@@ -576,7 +576,7 @@ class Joystick_Base(robot_base.RobotEnv):
     return data.qpos[2] - jp.mean(hs[i - 1:i + 2, j - 1:j + 2])
 
   def _cost_body_low(self, data: mjx.Data, info: dict[str, Any]) -> jax.Array:
-    # With the full collision model the level policy learned to "crawl" with
+    # With the full collision model the level policy learned to move with
     # the belly and thighs almost on the step (trunk ~10 cm above it instead
     # of ~27 cm) and got stuck. 0 above min_body_height, grows below it (m^2).
     h_min = self._config.reward_config.get("min_body_height", 0.22)

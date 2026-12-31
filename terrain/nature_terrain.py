@@ -1,4 +1,4 @@
-"""Random "natural" rough terrain made of steps (26/11/2026).
+"""Random "natural" rough terrain made of steps.
 
 Instead of a few separate staircases, the whole area is a random landscape of
 terraces: hills, hollows, ridges and single stones, built only from steps.

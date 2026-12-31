@@ -1,4 +1,4 @@
-"""Batch evaluation of GO2 policies with record_go2.py (thesis tables).
+"""Batch evaluation of GO2 policies with record_go2.py.
 
 Runs every combination of policy x speed x payload x terrain in parallel,
 keeps one log per run in evals/<tag>/ (finished runs are skipped, so an
@@ -6,7 +6,7 @@ interrupted evaluation can be resumed), and writes summary.csv and
 summary.md with one row per (policy, speed, payload, turning limit).
 
 Examples (from the repository root, with the .venv active):
-  # 1. comparison with Ntagkas (pgtt) at 0.4 m/s, 28 terrains, 150 s
+  # 1. comparison with the original PGTT policy at 0.4 m/s, 28 terrains, 150 s
   python deploy/eval_go2.py --tag final --name compare --policies go2_pgtt_level13_run0 \\
       go2_climb_nature10_run0 go2_fastf_nature10_run0 --speeds 0.4
   # 2. speed sweep of the final policy (+ plot)

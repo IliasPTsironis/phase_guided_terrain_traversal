@@ -1,4 +1,4 @@
-"""Pre-test check in the lab (29/12/2026): listens to the robot's topics for a
+"""Pre-test check of the robot: listens to the robot's topics for a
 few seconds, without sending anything to the motors, and says whether
 deploy_real.py will get what it needs.
 

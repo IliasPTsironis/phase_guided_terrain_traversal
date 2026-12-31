@@ -1,4 +1,4 @@
-"""Demo + sim-to-sim test of deploy_real.py (28/12/2026).
+"""Demo + sim-to-sim test of deploy_real.py.
 
 The real deploy_real.py (stand-up routines, button logic, policy step, safety
 layer, black box) drives a MuJoCo GO2 instead of the robot. A fake Unitree
@@ -11,7 +11,7 @@ SDK carries the messages both ways:
 Joint order, IMU frame and PD gains go through exactly the code the robot
 runs, so a wrong leg order or sign shows up here as a robot that cannot walk.
 A scripted operator presses the buttons and moves the stick; on the timeline
-some faults are caused on purpose and the video shows what the safety layer
+some faults are injected and the video shows what the safety layer
 decides.
 
     MUJOCO_GL=egl python -m deploy.sim2sim_demo --video demo.mp4
@@ -312,7 +312,7 @@ if not args.no_video:
         x0, y0, w, h = int(16 * s), int(16 * s), int(500 * s), int(330 * s)
         g.rounded_rectangle([x0, y0, x0 + w, y0 + h], radius=int(10 * s), fill=(20, 20, 24, 200))
         g.text((x0 + 14 * s, y0 + 10 * s), "deploy_real.py σε MuJoCo", font=FB, fill=(255, 255, 255))
-        g.text((x0 + 14 * s, y0 + 40 * s), f"policy {args.method}_{args.level} · ψεύτικο Unitree SDK",
+        g.text((x0 + 14 * s, y0 + 40 * s), f"policy {args.method}_{args.level} · προσομοιωμένο Unitree SDK",
                font=FS, fill=(180, 180, 180))
         if not c.policy_armed:
             state, col = ("ΚΑΘΕΤΑΙ" if c.emergency else "ΣΗΚΩΜΑ / ΑΝΑΜΟΝΗ ΓΙΑ Β"), (170, 170, 170)
@@ -326,7 +326,7 @@ if not args.no_video:
                 ("Στάδιο", f"{dr.STAGE} (≤ {dr.LIMITS['max_speed']:.2f} m/s)", None),
                 ("Ασφάλεια", state, col),
                 ("Αιτία", ", ".join(CAUSE_GR.get(x, x) for x in causes) or "-", col if causes else None),
-                ("L2 (νεκρός άνθρωπος)", "πατημένο" if "L2" in buttons else "ΕΛΕΥΘΕΡΟ",
+                ("L2 (κουμπί ασφάλειας)", "πατημένο" if "L2" in buttons else "ΕΛΕΥΘΕΡΟ",
                  None if "L2" in buttons else LEVEL_COL[sf.SLOW]),
                 ("Εντολή vx / ωz", "-" if c.emergency else f"{c.cmd[0]:+.2f} m/s  {c.cmd[2]:+.2f} rad/s", None),
                 ("Ταχύτητα κορμού", f"{v_body[0]:+.2f} m/s", None),

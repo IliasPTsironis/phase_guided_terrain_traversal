@@ -1,4 +1,4 @@
-"""Summary and plot of one black-box run of deploy_real.py (28/12/2026).
+"""Summary and plot of one black-box run of deploy_real.py.
 
     python -m deploy.show_blackbox logs_real/20261228_160000          # text summary
     python -m deploy.show_blackbox logs_real/20261228_160000 --png    # + blackbox.png in that folder

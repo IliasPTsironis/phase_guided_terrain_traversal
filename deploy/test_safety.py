@@ -1,8 +1,8 @@
-"""Offline test of the safety layer of deploy_real.py (28/12/2026).
+"""Offline test of the safety layer of deploy_real.py.
 
 Runs the REAL deploy_real.py code (its 200 Hz motor loop, its policy step,
 its arming) against a fake Unitree SDK and a fake clock - no robot, no
-network. Every scenario makes one thing go wrong and checks that the robot
+network. Every scenario introduces one fault and checks that the robot
 reacts as lab.yaml says (slow / sit / refuse to arm).
 
     python -m deploy.test_safety            # real policy if torch + file exist, else a fake one

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Curriculum training of the level-back GO2 policy (level03 -> 07 -> 10 -> 13).
-# Usage (from the repository root):  bash train_level.sh [steps_per_level]
+# Usage (from any folder):  bash experiments/train_level.sh [steps_per_level]
+cd "$(dirname "$0")/.." || exit 1
 set -o pipefail
 STEPS="${1:-200_000_000}"
 LEVELS=("level03" "level07" "level10" "level13")

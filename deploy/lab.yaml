@@ -1,4 +1,4 @@
-# Safety settings for deploy_real.py (28/12/2026).
+# Safety settings for deploy_real.py.
 # Every threshold of deploy/safety.py lives here, so that in the lab a value
 # is changed in this file, not in the code. Each run copies this file into its
 # black-box folder (logs_real/<date_time>/), so every test keeps the settings
@@ -9,12 +9,12 @@
 #          and comes back when the cause is gone;
 #   sit  : the same sitting routine as button A; cannot be undone in that run.
 
-# ---- Test stages (go2-pragmatiko.md, lab plan). Choose with --stage. ----
+# ---- Test stages. Choose with --stage. ----
 # --max-speed / --max-yaw / --cmd-rate on the command line still override.
 stages:
   1_stand:   {max_speed: 0.00, max_yaw: 0.00, cmd_rate: 0.5}   # policy on, no motion
   2_slow:    {max_speed: 0.15, max_yaw: 0.30, cmd_rate: 0.5}   # first steps, flat floor
-  3_normal:  {max_speed: 0.30, max_yaw: 0.50, cmd_rate: 0.5}   # = the old defaults
+  3_normal:  {max_speed: 0.30, max_yaw: 0.50, cmd_rate: 0.5}   # intermediate speed
   4_full:    {max_speed: 0.40, max_yaw: 0.70, cmd_rate: 0.5}   # operating speed of the thesis
 default_stage: 1_stand
 
@@ -52,7 +52,7 @@ deadman:
 
 # ---- Body tilt (IMU) ----
 tilt:
-  sit_deg: 25.0           # as --max-tilt before; the policy keeps < 10 deg
+  sit_deg: 25.0           # the policy keeps < 10 deg
   arm_max_deg: 10.0       # B is refused if the robot is not standing level
 
 # ---- Battery (LowState bms_state.soc, %) ----

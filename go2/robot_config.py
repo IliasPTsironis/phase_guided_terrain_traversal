@@ -43,7 +43,7 @@ def full_collisions_robot_xml() -> epath.Path:
   # MJX keeps at most max_contact_points contacts IN TOTAL per contact type
   # (all condim-1 contacts: feet, legs, body vs floor and boxes), choosing the
   # deepest ones. 4 was exactly one per foot; with the legs colliding a knee on
-  # a step edge stole a foot's contact, the foot sank and the robot "crawled".
+  # a step edge stole a foot's contact, the foot sank and the trunk dropped onto the step.
   txt = txt.replace('<numeric data="4" name="max_contact_points"/>', '<numeric data="16" name="max_contact_points"/>')
   return _write_if_changed(FULL_COLLISIONS_ROBOT_XML, txt)
 
@@ -288,7 +288,7 @@ def level_config() -> config_dict.ConfigDict:
     cfg.reward_config.scales.tilt_limit = -50.0
     cfg.reward_config.tilt_limit_deg = 6.0
     # The level reward only counts while the command is tracked, so the
-    # robot cannot "win" by standing still in front of a step.
+    # robot is not rewarded for standing still in front of a step.
     cfg.reward_config.level_track_sigma = 0.1
     # Slower walking: below the Crazyflie's 1 m/s xyVelMax.
     cfg.command_config.u_max = [0.4, 0.25, 0.6]
@@ -297,7 +297,7 @@ def level_config() -> config_dict.ConfigDict:
 
 
 def level_climb_config() -> config_dict.ConfigDict:
-    """level + climbing (26/11/2026). The level policy stalled in front of the
+    """level + climbing. The level policy stalled in front of the
     next step (route test: stuck 74-96 % of the time, even when meeting the
     steps at 0 deg). Two reasons:
     1. With slow commands (<= 0.4 m/s) and tracking_sigma 0.25, standing still
@@ -314,7 +314,7 @@ def level_climb_config() -> config_dict.ConfigDict:
 
 
 def level_fast_config() -> config_dict.ConfigDict:
-    """level_climb with somewhat faster commands (01/12/2026), towards the
+    """level_climb with somewhat faster commands, towards the
     estimated speed "sweet spot" (vx ~0.5-0.6, vy ~0.3, wz ~0.8): forward
     +-0.5 m/s (was 0.4), sideways +-0.3 (was 0.25), turning +-0.7 rad/s (was 0.6).
     The gait frequency during training is narrowed from [1, 3] Hz to
@@ -330,7 +330,7 @@ def level_fast_config() -> config_dict.ConfigDict:
 
 
 def level_freeze_config() -> config_dict.ConfigDict:
-    """level_fast + frozen stance reference (01/12/2026). Train feet-only
+    """level_fast + frozen stance reference. Train feet-only
     (TASK=stairs) from go2_fastf. Aimed at the falls when stepping DOWN at
     0.5 m/s: the stance targets no longer jump when a swinging foot passes
     over a step edge (see _stance_offset in robots/joystick_base.py)."""
@@ -340,10 +340,10 @@ def level_freeze_config() -> config_dict.ConfigDict:
 
 
 def level_band_config() -> config_dict.ConfigDict:
-    """level_fast with a tolerance band for the back (02/12/2026).
+    """level_fast with a tolerance band for the back.
 
-    Evaluation 02/12 (28 terrains, 150 s, 0.4 m/s, full collision): Ntagkas's
-    pgtt policy falls 0.03 /min with 9 % of the time above 10 deg; fastf falls
+    Evaluation (28 terrains, 150 s, 0.4 m/s, full collision): the original
+    PGTT policy falls 0.03 /min with 9 % of the time above 10 deg; fastf falls
     0.13 /min with 0.03 % above 10 deg. Keeping the back at exactly 0 deg on
     the way down narrows the support and costs stability, while the drone only
     needs < 10 deg. Both terms that ask for 0 deg are relaxed together:
@@ -359,15 +359,15 @@ def level_band_config() -> config_dict.ConfigDict:
 
 
 def level_safe_config() -> config_dict.ConfigDict:
-    """level_fast + a real cost for falling (03/12/2026).
+    """level_fast + a real cost for falling.
 
-    Evaluation 02/12: fastf falls 0.13 /min, Ntagkas's pgtt 0.03 /min. In this
+    Evaluation: fastf falls 0.13 /min, the original PGTT 0.03 /min. In this
     code a fall is barely punished: the step reward is clipped at 0, the
     termination term is -1 x dt inside that clip, episodes end only when the
     robot is upside down, and with discount 0.97 the lost future reward is
     ~0.7 s worth. With the tilt_limit penalty, a 15 deg tilt already gives the
-    same 0 reward as lying on the side, so the policy has no reason to prefer
-    "almost fell" over "fell". Here:
+    same 0 reward as lying on the side, so the policy has no incentive to
+    recover from a large tilt. Here:
       - an episode ends at 50 deg tilt (clearly falling);
       - that end costs fall_penalty = 5 outside the clip (about 2-3x the
         discounted value of walking on).
@@ -379,9 +379,9 @@ def level_safe_config() -> config_dict.ConfigDict:
 
 
 def level_safe_push_config() -> config_dict.ConfigDict:
-    """level_safe + gentle random pushes on the trunk (03/12/2026): robustness
+    """level_safe + gentle random pushes on the trunk: robustness
     to disturbances (a slipping foot, the drone landing, a bump in the lab).
-    0.1-0.5 m/s velocity change spread over 0.2-0.5 s, every 2-6 s (Ntagkas's
+    0.1-0.5 m/s velocity change spread over 0.2-0.5 s, every 2-6 s (PGTT's
     defaults, 0.5-2 m/s every 0.2-2 s, are much stronger and off)."""
     cfg = level_safe_config()
     cfg.pert_config.enable = True
@@ -392,10 +392,10 @@ def level_safe_push_config() -> config_dict.ConfigDict:
 
 
 def level_safe_sigma_config() -> config_dict.ConfigDict:
-    """Ablation 1 (03/12/2026): level_safe with Ntagkas's speed tracking
+    """Ablation 1: level_safe with PGTT's speed tracking
     (tracking_sigma 0.25, level_track_sigma 0.1 as in level_config) instead of
-    the strict 0.05 / 0.03 of level_climb. Question: does "insisting" on the
-    commanded speed make the robot push on when it slips at an edge?"""
+    the strict 0.05 / 0.03 of level_climb. Question: does strict
+    tracking of the commanded speed cause falls when a foot slips at an edge?"""
     cfg = level_safe_config()
     cfg.reward_config.tracking_sigma = 0.25
     cfg.reward_config.level_track_sigma = 0.1
@@ -403,7 +403,7 @@ def level_safe_sigma_config() -> config_dict.ConfigDict:
 
 
 def level_safe_notilt_config() -> config_dict.ConfigDict:
-    """Ablation 2 (03/12/2026): level_safe without the hard tilt penalty above
+    """Ablation 2: level_safe without the hard tilt penalty above
     10 deg (tilt_limit 0); the level reward still pulls towards 0 deg.
     Question: does the -50 penalty block the recovery motions that need a
     short moment of larger tilt?"""
@@ -413,8 +413,8 @@ def level_safe_notilt_config() -> config_dict.ConfigDict:
 
 
 def level_safe_nooffset_config() -> config_dict.ConfigDict:
-    """Ablation 3 (03/12/2026): level_safe without the per-leg stance targets
-    (stance_offset_scale 0: the legs get Ntagkas's equal targets); only the
+    """Ablation 3: level_safe without the per-leg stance targets
+    (stance_offset_scale 0: the legs get PGTT's equal targets); only the
     level reward asks for a horizontal back. Question: do the unequal leg
     lengths on the way down narrow the support and cause the falls?"""
     cfg = level_safe_config()
@@ -423,20 +423,20 @@ def level_safe_nooffset_config() -> config_dict.ConfigDict:
 
 
 def level_safe_sigma_notilt_config() -> config_dict.ConfigDict:
-    """Ablations 1 + 2 together (04/12/2026). Ablation results (56 terrains,
+    """Ablations 1 + 2 together. Ablation results (56 terrains,
     0.4 m/s, full collision): falls fastf 23, safe 18, safe_sigma 13,
     safe_notilt 16, safe_nooffset 22, pgtt 5. The strict speed tracking is the
     main cost in stability; the stance offsets are not. This combines the two
-    changes that helped: Ntagkas's speed tracking and no hard tilt penalty."""
+    changes that helped: PGTT's speed tracking and no hard tilt penalty."""
     cfg = level_safe_sigma_config()
     cfg.reward_config.scales.tilt_limit = 0.0
     return cfg
 
 
 def level_real_config() -> config_dict.ConfigDict:
-    """level_safe_sigma prepared for the real robot (08/12/2026). Train with
+    """level_safe_sigma prepared for the real robot. Train with
     EXTRA="--discount 0.99" (d99: falls on 10 cm stairs 12 -> 6 of 56, as
-    Ntagkas's 5) from go2_d99, on stairs and natural terrain.
+    PGTT's 5) from go2_d99, on stairs and natural terrain.
     Adds what the simulator does not have and the real GO2 does:
       - control latency: in 50 % of the episodes the motors get the action of
         the previous step (+20 ms);
@@ -458,14 +458,14 @@ def level_real_config() -> config_dict.ConfigDict:
 
 
 def level_robust_config() -> config_dict.ConfigDict:
-    """level_real with a wider safety margin for the lab (08/12/2026). Train
+    """level_real with a wider safety margin for hardware tests. Train
     with EXTRA="--discount 0.99" from go2_real.
       - LiDAR heightmap up to 0.25 s old (was 0.15) and +-5 cm localisation
         error (was +-3 cm): more than we expect, so the robot has a margin;
       - 20 % of the episodes with a perfect map: go2_real got stuck more with
         the simulator's perfect map (stairs: stuck 10 normal vs 3 stress);
       - step heights seen x0.7-1.3 per episode: the real LiDAR may show a
-        10 cm step as 7 or 13 cm (Ntagkas's deploy scaled the map x1.5).
+        10 cm step as 7 or 13 cm (the PGTT deployment scaled the map x1.5).
     Everything else (latency, pushes, randomisation) as level_real."""
     cfg = level_real_config()
     cfg.sim2real = config_dict.create(act_delay_prob=0.5, hm_lag_max=0.25, hm_xy_noise=0.05,
@@ -473,7 +473,7 @@ def level_robust_config() -> config_dict.ConfigDict:
     return cfg
 
 def level_robust_cc_config() -> config_dict.ConfigDict:
-    """level_robust with a "clean" critic (28/12/2026). The value network
+    """level_robust with a "clean" critic. The value network
     (training only, not on the robot) sees the true state: no sensor noise and
     the true heightmap, instead of the noisy, late, shifted, scaled map the
     actor sees. Same size as before (156), so it continues from go2_robust:
@@ -484,7 +484,7 @@ def level_robust_cc_config() -> config_dict.ConfigDict:
     return cfg
 
 def level_full_config() -> config_dict.ConfigDict:
-    """level_climb for the full collision model (26/11/2026). Trained with
+    """level_climb for the full collision model. Trained with
     body, thighs and calves colliding, the policy kept the back level by
     sinking the trunk to ~10 cm above the step and crawled / got stuck (test:
     stuck 89-99 %). Here the trunk must stay at least min_body_height above

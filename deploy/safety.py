@@ -1,4 +1,4 @@
-"""Safety layer of deploy_real.py (28/12/2026).
+"""Safety layer of deploy_real.py.
 
 Pure Python + numpy: no Unitree SDK and no torch, so that
 deploy/test_safety.py can check every rule without the robot. All thresholds

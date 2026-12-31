@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "Αν χρησιμοποιηθεί ο κώδικας, παρακαλείται η αναφορά της διπλωματικής εργασίας και της μεθόδου PGTT, στην οποία βασίζεται."
+title: "Βάδιση τετράποδου ρομπότ με οριζόντια πλάτη"
+type: software
+authors:
+  - family-names: "Tsironis"
+    given-names: "Ilias Panagiotis"
+    affiliation: "Department of Electrical and Computer Engineering, University of Patras"
+version: "1.0"
+date-released: 2026-12-31
+repository-code: "https://github.com/IliasPTsironis/phase_guided_terrain_traversal"
+keywords: [quadruped robot, reinforcement learning, legged locomotion, level body, Unitree GO2, MuJoCo]
+references:
+  - type: conference-paper
+    title: "PGTT: Phase-Guided Terrain Traversal for Perceptive Legged Locomotion"
+    authors:
+      - family-names: "Ntagkas"
+        given-names: "Alexandros"
+      - family-names: "Kiourt"
+        given-names: "Chairi"
+      - family-names: "Chatzilygeroudis"
+        given-names: "Konstantinos"
+    year: 2026
+    collection-title: "IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)"
+    url: "https://arxiv.org/abs/2510.18348"

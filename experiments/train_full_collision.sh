@@ -3,7 +3,8 @@
 # thighs and calves collide with the steps too), on the natural rough terrain.
 # Starts from the go2_climb_nature10_run0 checkpoint (it walks well when only
 # the feet collide, but rests its calves on the step edges with full collisions).
-# Usage (from the repository root):  bash train_full.sh [steps_per_level]
+# Usage (from any folder):  bash experiments/train_full_collision.sh [steps_per_level]
+cd "$(dirname "$0")/.." || exit 1
 set -o pipefail
 export PYTHONUNBUFFERED=1          # print the progress right away (also through tee)
 STEPS="${1:-200_000_000}"

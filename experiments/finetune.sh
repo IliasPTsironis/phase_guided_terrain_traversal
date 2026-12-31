@@ -1,22 +1,27 @@
 #!/bin/bash
-# Resume the full-collision training after a NaN, with a smaller learning rate
-# and the NaN guard of robots/joystick_base.py.
-#   FROM=go2_full_nature07_run0 LEVELS="nature07 nature10" bash train_full2.sh
-#   FROM=go2_full_nature10_run0 LEVELS="nature10" bash train_full2.sh
-# FROM is the checkpoint folder (checks_stairs/checkpoint_<FROM>) to start
-# from: first clean it with deploy/export_checkpoint.py --prune.
+# Continue training from an existing checkpoint, one stage per terrain.
+#   METHOD=level_real TASK=stairs PREFIX=go2_real FROM=go2_d99_nature10_run0 \
+#     LEVELS="level10 nature10" EXTRA="--discount 0.99" bash experiments/finetune.sh
+# FROM    starting checkpoint (checks_stairs/checkpoint_<FROM>)
+# METHOD  configuration in go2/robot_config.py
+# TASK    stairs: only the feet collide, stairs_full: full collision model
+# LEVELS  terrains, in training order
+# RUN     index of the run, for repeated trainings with another seed
+# EXTRA   further arguments of training/train.py
+# A checkpoint with the same output name is replaced.
+cd "$(dirname "$0")/.." || exit 1
 set -o pipefail
 export PYTHONUNBUFFERED=1
 STEPS="${STEPS:-200_000_000}"
 LR="${LR:-1e-4}"
 read -ra LEVELS <<< "${LEVELS:-nature07 nature10}"
-METHOD="${METHOD:-level_climb}"       # level_full: + minimum trunk height, level_fast: faster commands
+METHOD="${METHOD:-level_climb}"
 PREFIX="${PREFIX:-go2_full2}"
 TASK="${TASK:-stairs_full}"
-read -ra EXTRA <<< "${EXTRA:-}"            # more train.py arguments, e.g. EXTRA="--discount 0.99"               # stairs_full: full collision model, stairs: feet only
+read -ra EXTRA <<< "${EXTRA:-}"
 prev="${FROM:?set FROM=<checkpoint name>, e.g. FROM=go2_full_nature07_run0}"
 for level in "${LEVELS[@]}"; do
-    name="${PREFIX}_${level}_run${RUN:-0}"   # RUN=1 with EXTRA="--seed 1": a second run of the same recipe
+    name="${PREFIX}_${level}_run${RUN:-0}"
     echo "=== $name from $prev  $METHOD  $TASK  lr $LR  ${EXTRA[*]}  ($(date)) ==="
     rm -rf "checks_stairs/checkpoint_${name}"
     python3 -m training.train --robot go2 --method "$METHOD" --task_name "$TASK" \

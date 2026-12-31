@@ -75,8 +75,7 @@ num_widthscans=9
 
 _parser = argparse.ArgumentParser(description="Deploy real robot")
 _parser.add_argument('--robot', type=str, default='go2', help='Robot name: go2 or anymal')
-# Defaults = the lab policy (29/12/2026). Before, a forgotten --method/--level
-# loaded Ntagkas's pgtt level03 policy (no level back, 3 cm steps).
+# Defaults: the final policy of the thesis (level_robust, nature10, run 0).
 _parser.add_argument('--method', type=str, default='robust', help='Method: robust (lab policy), real, pgtt, baseline, or wild')
 _parser.add_argument('--level', type=str, default='nature10', help='Terrain level: nature10, level10, level03, etc.')
 _parser.add_argument('--run', type=int, default=0, help='Run number')
@@ -85,8 +84,8 @@ _parser.add_argument('--vx', type=float, default=0.2, help='Forward speed when u
 _parser.add_argument('--vy', type=float, default=0.0, help='Lateral speed when using fixed command')
 _parser.add_argument('--yaw', type=float, default=0.0, help='Yaw rate when using fixed command')
 _parser.add_argument('--network', type=str, default=None, help='Network interface for ChannelFactoryInitialize')
-# Safety for the first lab tests (08/12/2026)
-# Safety layer (28/12/2026): all thresholds in deploy/lab.yaml, see deploy/safety.py.
+# Command and safety limits
+# Safety layer: all thresholds in deploy/lab.yaml, see deploy/safety.py.
 _parser.add_argument('--config', type=str, default='deploy/lab.yaml',
                      help='safety settings (thresholds, test stages, black box)')
 _parser.add_argument('--stage', type=str, default=None,
