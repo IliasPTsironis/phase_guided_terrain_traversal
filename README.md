@@ -1,3 +1,48 @@
+# GO2: βάδιση με οριζόντια πλάτη, για προσγείωση drone
+
+Κλάδος **`level-climb`** της διπλωματικής εργασίας «Αυτόνομη προσγείωση drone σε κινούμενη βάση», Ηλίας Παναγιώτης Τσιρώνης, Τμήμα Ηλεκτρολόγων Μηχανικών και Τεχνολογίας Υπολογιστών, Πανεπιστήμιο Πατρών.
+
+Είναι fork του [PGTT](https://github.com/NtagkasAlex/phase_guided_terrain_traversal) (A. Ntagkas, C. Kiourt, K. Chatzilygeroudis). Το πρωτότυπο README ακολουθεί πιο κάτω, αυτούσιο.
+
+> **Ολόκληρη η εργασία (drone, αποτελέσματα, CAD, οδηγός επιστροφής):** [autonomous-drone-landing-go2](https://github.com/IliasPTsironis/autonomous-drone-landing-go2). Ξεκίνα από εκεί.
+
+**Στόχος:** το GO2 να βαδίζει χωρίς στάση σε σκαλιά έως 10 cm κρατώντας την πλάτη οριζόντια, ώστε ένα drone 35 g να προσγειώνεται επάνω του.
+
+**Τελική πολιτική:** `policies/policy_go2_robust_nature10_run0` (`--method level_robust`). Όλα τα αποτελέσματα είναι από προσομοίωση. Δεν έχει δοκιμαστεί σε πραγματικό ρομπότ.
+
+| υπό stress | PGTT | `robust` (δύο εκπαιδεύσεις) |
+|---|---|---|
+| πτώσεις (σκάλες και φυσικό έδαφος) | 48/155 | 7/156 και 6/156 |
+
+Σε ιδανικές συνθήκες η `robust` δεν υπερτερεί στις πτώσεις. Το κέρδος είναι η οριζόντια πλάτη και η αντοχή στις ατέλειες.
+
+## Τι προστέθηκε στο PGTT
+
+| αρχείο | προσθήκη |
+|---|---|
+| `robots/joystick_base.py`, `go2/robot_config.py` | Στόχοι στήριξης ανά πόδι, ανταμοιβή οριζόντιας πλάτης, κόστος πτώσης, ατέλειες πραγματικού ρομπότ. Κάθε μέθοδος `level_*` εξηγείται στο σχόλιό της |
+| `terrain/nature_terrain.py` | Τυχαίο φυσικό έδαφος από σκαλιά (`terrains/nature07.npy`, `nature10.npy`) |
+| `deploy/record_go2.py` | Βίντεο και καταγραφές βάδισης, δοκιμές stress. Τροφοδοτεί τον προσομοιωτή του drone |
+| `deploy/eval_go2.py` | Μαζική αξιολόγηση πολιτικών σε πολλά εδάφη |
+| `deploy/safety.py`, `deploy/lab.yaml`, `deploy/deploy_real.py` | Στρώμα ασφάλειας για το πραγματικό ρομπότ, με στάδια δοκιμών |
+| `deploy/test_safety.py`, `deploy/sim2sim_demo.py` | Έλεγχοι και πρόβα του ίδιου προγράμματος χωρίς ρομπότ |
+| `deploy/lab_check.py`, `deploy/show_blackbox.py` | Έλεγχος αισθητήρων πριν από δοκιμή, ανάλυση μετά |
+| `train_full2.sh`, `overnight.sh`, `overnight2.sh` | Οι εκπαιδεύσεις, με τις ακριβείς συνταγές |
+| `thesis/` | Πρώτα patches, καταγραφές εκπαίδευσης και βίντεο του Νοεμβρίου |
+
+## Γρήγορος έλεγχος
+
+```bash
+source .venv/bin/activate
+python -m deploy.test_safety      # αναμενόμενο 37/37
+```
+
+Ετικέτες: `fastf-final` (1/12/2026), `go2-final` (31/12/2026, πολιτική και πρόγραμμα εργαστηρίου).
+
+---
+
+*Από εδώ και κάτω: το πρωτότυπο README του PGTT.*
+
 # PGTT: Phase-Guided Terrain Traversal for Perceptive Legged Locomotion
 <p align="center">
 <img src="docs/img/real.jpg" alt="Example Gait" width="70%" />
